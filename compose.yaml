@@ -1,18 +1,11 @@
 # ============================================================================
 # Stack Dockge — Serviço ETL OHIP -> PostgreSQL (Carmel Hotéis)
-# Configurado para build direto a partir do repositório GitHub no Dockge.
-# Basta colar este compose.yaml no Dockge e preencher a aba .env ao lado!
+# Imagem publicada automaticamente pelo GitHub Actions no GHCR a cada push na main.
 # ============================================================================
 
 services:
   carmel-ohip-etl:
-    build:
-      # Se o repositório for PÚBLICO, funciona direto sem alterar nada.
-      # Se for PRIVADO, defina no .env do Dockge:
-      # GIT_BUILD_CONTEXT=https://<SEU_TOKEN_PAT>@github.com/Kmarlon/database-marketing.git#main
-      context: ${GIT_BUILD_CONTEXT:-https://github.com/Kmarlon/database-marketing.git#main}
-      dockerfile: Dockerfile
-    image: carmel-ohip-etl:latest
+    image: ghcr.io/kmarlon/database-marketing:latest
     container_name: carmel-ohip-etl
     restart: unless-stopped
     environment:
@@ -56,9 +49,6 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
-    # Nota: Não montamos ./config por padrão pois o Dockerfile já embute config/mappings.yaml
-    # direto do GitHub (evitando que o Docker crie uma pasta vazia no host do Dockge).
-    #
     # Caso o PostgreSQL rode em outra stack Docker no MESMO host via rede externa,
     # descomente os blocos abaixo:
     # networks:

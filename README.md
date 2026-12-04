@@ -73,21 +73,32 @@ database-marketing/
 
 ---
 
-## 3. Como Implantar no Dockge (Apontando Direto para o GitHub)
+## 3. Como Implantar no Dockge + Deploy Automático (GitHub Actions)
 
-Como o `compose.yaml` já aponta o `build.context` diretamente para `https://github.com/Kmarlon/database-marketing.git#main`, **você não precisa clonar arquivos manualmente no servidor do Dockge**:
+O pipeline em `.github/workflows/docker-publish.yml` executa automaticamente a cada `push` na branch `main`:
+1. Roda testes unitários e validação Python.
+2. Faz o build e publica a imagem em `ghcr.io/kmarlon/database-marketing:latest`.
+3. Conecta via **SSH** no seu servidor do Dockge, faz `docker compose pull` e `docker compose up -d` automaticamente.
 
-1. No **Dockge**, clique em **+ Compose** e dê o nome da stack (ex.: `carmel-ohip-etl`).
+### Passo 1 — Criar a Stack uma única vez no Dockge
+1. No **Dockge**, clique em **+ Compose** e dê o nome da stack (ex.: `carmel-ohip-etl` — o Dockge cria a pasta `/opt/stacks/carmel-ohip-etl`).
 2. Cole o conteúdo do arquivo `compose.yaml` no editor da direita.
-3. No painel **.env** do Dockge, cole o conteúdo do `.env.example` e preencha:
-   - Se o repositório no GitHub for **privado**, ajuste `GIT_BUILD_CONTEXT=https://<SEU_PAT>@github.com/Kmarlon/database-marketing.git#main` (token com permissão *Contents: Read-only*). Se for **público**, mantenha o valor padrão.
-   - Aponte `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` e `DB_PASSWORD` para o PostgreSQL externo.
-   - *(Dica)* Se o PostgreSQL estiver em outra stack Docker no **mesmo servidor**, descomente o bloco `networks:` no `compose.yaml` informando a rede do Postgres.
-   - Preencha `OHIP_GATEWAY_URL`, `OHIP_CLIENT_ID`, `OHIP_CLIENT_SECRET` e `OHIP_APP_KEY`.
-4. Clique em **Deploy**. O Docker baixará o código direto do GitHub, construirá a imagem com `sql/` e `config/mappings.yaml` embutidos, criará os schemas no PostgreSQL e ativará o agendamento.
-5. **Para atualizar o código no futuro:** basta fazer `git push` para a branch `main` no GitHub e clicar em **Update / Rebuild** no Dockge!
+3. No painel **.env** do Dockge, cole o conteúdo do `.env.example` e preencha `DB_*` e `OHIP_*`.
+4. *(Dica)* Se o PostgreSQL estiver em outra stack Docker no **mesmo servidor**, descomente o bloco `networks:` no `compose.yaml` informando a rede do Postgres.
 
-> **Alternativa ainda mais rápida (via GitHub Actions / GHCR):** todo `push` na `main` executa o workflow `.github/workflows/docker-publish.yml`, roda os testes unitários e publica automaticamente a imagem pronta em `ghcr.io/kmarlon/database-marketing:latest`. Se preferir não fazer build no servidor do Dockge, basta remover o bloco `build:` do `compose.yaml` e usar `image: ghcr.io/kmarlon/database-marketing:latest`.
+### Passo 2 — Configurar os Secrets no GitHub para Auto-Deploy via SSH
+No repositório GitHub, acesse **Settings → Secrets and variables → Actions → New repository secret** e cadastre:
+
+| Secret | Obrigatório | Exemplo / Descrição |
+|---|---|---|
+| `DEPLOY_HOST` | Sim | IP público ou domínio do servidor do Dockge (ex.: `200.x.x.x`) |
+| `DEPLOY_USER` | Sim | Usuário SSH com permissão no Docker (ex.: `ubuntu` ou `root`) |
+| `DEPLOY_SSH_KEY` | Sim* | Chave privada SSH (OpenSSH PEM). *(Recomendado)* |
+| `DEPLOY_PASSWORD` | Opcional* | Senha SSH (use apenas se não usar `DEPLOY_SSH_KEY`) |
+| `DEPLOY_PORT` | Opcional | Porta SSH (padrão `22` se omitido) |
+| `DOCKGE_STACK_DIR` | Opcional | Pasta da stack no Dockge (padrão `/opt/stacks/carmel-ohip-etl`) |
+
+A partir daí, qualquer alteração enviada para a `main` atualiza o container no Dockge automaticamente sem intervenção manual!
 
 ---
 
