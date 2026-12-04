@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """Configurações carregadas via variáveis de ambiente (.env no Dockge)."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # --- Banco de Dados PostgreSQL Externo ---
+    db_host: str = Field(default="localhost", alias="DB_HOST")
+    db_port: int = Field(default=5432, alias="DB_PORT")
+    db_name: str = Field(default="crm_marketing", alias="DB_NAME")
+    db_user: str = Field(default="postgres", alias="DB_USER")
+    db_password: str = Field(default="", alias="DB_PASSWORD")
+    db_sslmode: str = Field(default="prefer", alias="DB_SSLMODE")
+
+    # --- Credenciais OHIP (Oracle Hospitality Integration Platform) ---
+    ohip_gateway_url: str = Field(
+        default="https://mtce4.oraclehospitality.us-ashburn-1.ocs.oraclecloud.com",
+        alias="OHIP_GATEWAY_URL",
+    )
+    ohip_client_id: str = Field(default="", alias="OHIP_CLIENT_ID")
+    ohip_client_secret: str = Field(default="", alias="OHIP_CLIENT_SECRET")
+    ohip_app_key: str = Field(default="", alias="OHIP_APP_KEY")
+    ohip_enterprise_id: Optional[str] = Field(default=None, alias="OHIP_ENTERPRISE_ID")
+    ohip_auth_scope: str = Field(
+        default="urn:opc:hgbu:ws:__myscopes__",
+        alias="OHIP_AUTH_SCOPE",
+    )
+    # Alguns ambientes OHIP (SSD) exigem grant_type=password com usuário/senha de integração;
+    # ambientes OCIM (recomendado Oracle) utilizam client_credentials.
+    ohip_grant_type: str = Field(default="client_credentials", alias="OHIP_GRANT_TYPE")
+    ohip_username: Optional[str] = Field(default=None, alias="OHIP_USERNAME")
+    ohip_password: Optional[str] = Field(default=None, alias="OHIP_PASSWORD")
+
+    # --- Proteção da Produção / Throttling OHIP ---
+    ohip_max_concurrency: int = Field(default=3, alias="OHIP_MAX_CONCURRENCY")
+    ohip_page_limit: int = Field(default=100, alias="OHIP_PAGE_LIMIT")
+    ohip_request_timeout_sec: float = Field(default=45.0, alias="OHIP_REQUEST_TIMEOUT_SEC")
+    ohip_min_interval_ms: int = Field(default=150, alias="OHIP_MIN_INTERVAL_MS")
+    ohip_max_retries: int = Field(default=5, alias="OHIP_MAX_RETRIES")
+    ohip_fetch_reservation_detail: bool = Field(
+        default=True, alias="OHIP_FETCH_RESERVATION_DETAIL"
+    )
+    ohip_fetch_folios: bool = Field(default=True, alias="OHIP_FETCH_FOLIOS")
+
+    # --- Agendamento e Operação no Container (Dockge) ---
+    tz: str = Field(default="America/Fortaleza", alias="TZ")
+    etl_cron_schedule: str = Field(default="30 2 * * *", alias="ETL_CRON_SCHEDULE")
+    etl_run_on_startup: bool = Field(default=False, alias="ETL_RUN_ON_STARTUP")
+    etl_sync_yaml_on_startup: bool = Field(default=True, alias="ETL_SYNC_YAML_ON_STARTUP")
+    etl_backfill_chunk_days: int = Field(default=15, alias="ETL_BACKFILL_CHUNK_DAYS")
+    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    mappings_file: Path = Field(
+        default=BASE_DIR / "config" / "mappings.yaml",
+        alias="MAPPINGS_FILE",
+    )
+    heartbeat_file: Path = Field(
+        default=Path("/tmp/etl_heartbeat"),
+        alias="HEARTBEAT_FILE",
+    )
+
+    @property
+    def pg_conninfo(self) -> str:
+        return (
+            f"host={self.db_host} "
+            f"port={self.db_port} "
+            f"dbname={self.db_name} "
+            f"user={self.db_user} "
+            f"password={self.db_password} "
+            f"sslmode={self.db_sslmode}"
+        )
+
+
+def get_settings() -> Settings:
+    return Settings()

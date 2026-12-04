@@ -1,0 +1,150 @@
+# ============================================================================
+# Configuração inicial de Resorts e Regras de Consumo (Rede Carmel Hotéis)
+# Sincronizada para crm_opera.cfg_resorts e crm_opera.cfg_mapeamento_consumo.
+# Ajuste os códigos (resort_code, trx_code, package_code) conforme cadastro do OPERA.
+# ============================================================================
+
+resorts:
+  - resort_code: "MAGNA"
+    nome_exibicao: "Magna Praia Hotel"
+    destino_exibicao: "Fortaleza - CE"
+    ativo: true
+    usar_async_api: false
+    janela_lookback_dias: 3
+    janela_lookahead_dias: 365
+
+  - resort_code: "CUMBUCO"
+    nome_exibicao: "Carmel Cumbuco Resort"
+    destino_exibicao: "Cumbuco - CE"
+    ativo: true
+    usar_async_api: false
+    janela_lookback_dias: 3
+    janela_lookahead_dias: 365
+
+  - resort_code: "CHARME"
+    nome_exibicao: "Carmel Charme Resort"
+    destino_exibicao: "Aquiraz - CE"
+    ativo: true
+    usar_async_api: false
+    janela_lookback_dias: 3
+    janela_lookahead_dias: 365
+
+  - resort_code: "TAIBA"
+    nome_exibicao: "Carmel Taíba Exclusive Resort"
+    destino_exibicao: "Taíba - CE"
+    ativo: true
+    usar_async_api: false
+    janela_lookback_dias: 3
+    janela_lookahead_dias: 365
+
+# Regras de De-Para de Consumo (Chamado #16657)
+# Tipos de regra aceitos:
+#   - TRX_CODE: código exato de transação no fólio (ex: "4000", "SPA01")
+#   - PACKAGE_CODE: código de pacote/add-on na reserva (ex: "PKGKITE", "JANTARROM")
+#   - REVENUE_GROUP: grupo de receita no fólio (ex: "SPA", "FB")
+#   - KEYWORD_DESC: busca textual (ILIKE) na descrição do lançamento/pacote (útil enquanto o de-para fino de TrxCode é homologado)
+# Categorias aceitas:
+#   - SPA | RESTAURANTE | ESCOLA_KITE | EXP_GASTRONOMICA | EXP_ADICIONAL
+mapeamentos_consumo:
+  # --- SPA (Spa Carmel by Caudalie / Massagens / Terapias) ---
+  - resort_code: "*"
+    tipo_regra: "REVENUE_GROUP"
+    valor_regra: "SPA"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Spa Carmel"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "SPA "
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Spa Carmel"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "CAUDALIE"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Spa Caudalie"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "MASSAGEM"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Massagem / Spa"
+
+  # --- RESTAURANTE (A&B / Consumo interno de restaurante e bar) ---
+  - resort_code: "*"
+    tipo_regra: "REVENUE_GROUP"
+    valor_regra: "FB"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "RESTAURANTE"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante"
+
+  # --- ESCOLA DE KITE ---
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "KITE"
+    categoria_crm: "ESCOLA_KITE"
+    marcar_exp_adicional: true
+    nome_experiencia: "Escola de Kitesurf"
+
+  # --- EXPERIÊNCIAS GASTRONÔMICAS ---
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "JANTAR ROMANTICO"
+    categoria_crm: "EXP_GASTRONOMICA"
+    marcar_exp_adicional: true
+    nome_experiencia: "Jantar Romântico"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "PIQUENIQUE"
+    categoria_crm: "EXP_GASTRONOMICA"
+    marcar_exp_adicional: true
+    nome_experiencia: "Piquenique Exclusivo"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "DEGUSTACAO"
+    categoria_crm: "EXP_GASTRONOMICA"
+    marcar_exp_adicional: true
+    nome_experiencia: "Degustação Gastronômica"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "CHEF"
+    categoria_crm: "EXP_GASTRONOMICA"
+    marcar_exp_adicional: true
+    nome_experiencia: "Menu / Experiência do Chef"
+
+  # --- EXPERIÊNCIAS ADICIONAIS CONTRATADAS (Passeios, Buggy, Lua de Mel, Transfer etc.) ---
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "BUGGY"
+    categoria_crm: "EXP_ADICIONAL"
+    marcar_exp_adicional: true
+    nome_experiencia: "Passeio de Buggy"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "LUA DE MEL"
+    categoria_crm: "EXP_ADICIONAL"
+    marcar_exp_adicional: true
+    nome_experiencia: "Experiência Lua de Mel"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "PASSEIO"
+    categoria_crm: "EXP_ADICIONAL"
+    marcar_exp_adicional: true
+    nome_experiencia: "Passeio / Experiência"

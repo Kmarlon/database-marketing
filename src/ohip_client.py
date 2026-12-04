@@ -1,0 +1,419 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import time
+from datetime import date
+from typing import Any, AsyncIterator, Optional
+
+import httpx
+
+from src.config import Settings
+
+logger = logging.getLogger("carmel_etl.ohip")
+
+
+class OHIPClientError(RuntimeError):
+    """Erro irrecuperável retornado pela API OHIP."""
+
+
+class OHIPClient:
+    """
+    Cliente HTTP assíncrono para o Oracle Hospitality Integration Platform (OHIP).
+    Implementa:
+      - OAuth 2.0 automático (OCIM client_credentials ou SSD password) com renovação antecipada
+      - Semáforo de concorrência e espaçamento mínimo entre chamadas (proteção da base de produção)
+      - Retry exponencial com jitter para HTTP 429 (respeitando Retry-After) e erros 5xx/rede
+      - Paginação REST (limit/offset/hasMore) para rsv/v1, crm/v1 e csh/v1
+      - Fluxo Async API (rsvAsync/v1: POST -> HEAD polling -> GET) quando habilitado por resort
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.base_url = settings.ohip_gateway_url.rstrip("/")
+        self._semaphore = asyncio.Semaphore(max(1, settings.ohip_max_concurrency))
+        self._token_lock = asyncio.Lock()
+        self._access_token: Optional[str] = None
+        self._token_expires_at: float = 0.0
+        self._min_interval_sec = max(0.0, settings.ohip_min_interval_ms / 1000.0)
+        self._client: Optional[httpx.AsyncClient] = None
+
+    async def __aenter__(self) -> "OHIPClient":
+        timeout = httpx.Timeout(self.settings.ohip_request_timeout_sec, connect=15.0)
+        limits = httpx.Limits(
+            max_connections=max(5, self.settings.ohip_max_concurrency * 2),
+            max_keepalive_connections=self.settings.ohip_max_concurrency,
+        )
+        self._client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=timeout,
+            limits=limits,
+        )
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    # -------------------------------------------------------------------------
+    # Autenticação OAuth 2.0 OHIP
+    # -------------------------------------------------------------------------
+    async def _ensure_token(self) -> str:
+        now = time.monotonic()
+        if self._access_token and now < (self._token_expires_at - 60):
+            return self._access_token
+
+        async with self._token_lock:
+            now = time.monotonic()
+            if self._access_token and now < (self._token_expires_at - 60):
+                return self._access_token
+
+            assert self._client is not None, "OHIPClient deve ser usado como async context manager"
+            if not self.settings.ohip_client_id or not self.settings.ohip_app_key:
+                raise OHIPClientError(
+                    "Credenciais OHIP ausentes (OHIP_CLIENT_ID / OHIP_CLIENT_SECRET / OHIP_APP_KEY)."
+                )
+
+            headers: dict[str, str] = {
+                "x-app-key": self.settings.ohip_app_key,
+                "Accept": "application/json",
+            }
+            if self.settings.ohip_enterprise_id:
+                headers["enterpriseId"] = self.settings.ohip_enterprise_id
+
+            form_data: dict[str, str] = {
+                "grant_type": self.settings.ohip_grant_type,
+            }
+            if self.settings.ohip_auth_scope:
+                form_data["scope"] = self.settings.ohip_auth_scope
+
+            if self.settings.ohip_grant_type == "password":
+                form_data["username"] = self.settings.ohip_username or ""
+                form_data["password"] = self.settings.ohip_password or ""
+
+            logger.info("Solicitando novo access_token OAuth2 no OHIP...")
+            resp = await self._client.post(
+                "/oauth/v1/tokens",
+                data=form_data,
+                headers=headers,
+                auth=(self.settings.ohip_client_id, self.settings.ohip_client_secret),
+            )
+            if resp.status_code >= 400:
+                raise OHIPClientError(
+                    f"Falha ao autenticar no OHIP (HTTP {resp.status_code}): {resp.text[:500]}"
+                )
+
+            token_data = resp.json()
+            self._access_token = token_data["access_token"]
+            expires_in = int(token_data.get("expires_in", 3600))
+            self._token_expires_at = time.monotonic() + expires_in
+            logger.info("Token OAuth2 obtido com sucesso (expira em %ss).", expires_in)
+            return self._access_token
+
+    # -------------------------------------------------------------------------
+    # Requisição Resiliente com Rate-Limit e Backoff
+    # -------------------------------------------------------------------------
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        hotel_id: Optional[str] = None,
+        params: Optional[dict[str, Any]] = None,
+        json_body: Optional[dict[str, Any]] = None,
+        allow_404: bool = False,
+    ) -> httpx.Response:
+        assert self._client is not None, "OHIPClient não inicializado"
+
+        max_retries = self.settings.ohip_max_retries
+        for attempt in range(1, max_retries + 2):
+            token = await self._ensure_token()
+            headers: dict[str, str] = {
+                "Authorization": f"Bearer {token}",
+                "x-app-key": self.settings.ohip_app_key,
+                "Accept": "application/json",
+            }
+            if hotel_id:
+                headers["x-hotelid"] = hotel_id
+
+            async with self._semaphore:
+                if self._min_interval_sec > 0:
+                    await asyncio.sleep(self._min_interval_sec)
+
+                try:
+                    resp = await self._client.request(
+                        method=method,
+                        url=path,
+                        params=params,
+                        json=json_body,
+                        headers=headers,
+                    )
+                except (httpx.TransportError, httpx.TimeoutException) as exc:
+                    if attempt > max_retries:
+                        raise OHIPClientError(
+                            f"Erro de transporte OHIP em {method} {path} após {max_retries} tentativas: {exc}"
+                        ) from exc
+                    wait_s = min(30.0, (2 ** (attempt - 1)) + random.uniform(0.2, 1.0))
+                    logger.warning(
+                        "Timeout/rede em %s %s (tentativa %d/%d). Aguardando %.1fs...",
+                        method,
+                        path,
+                        attempt,
+                        max_retries,
+                        wait_s,
+                    )
+                    await asyncio.sleep(wait_s)
+                    continue
+
+            if resp.status_code == 401 and attempt <= max_retries:
+                logger.warning("Token expirado/401 em %s %s; forçando renovação...", method, path)
+                self._access_token = None
+                continue
+
+            if resp.status_code == 404 and allow_404:
+                return resp
+
+            if resp.status_code == 204:
+                return resp
+
+            if resp.status_code in (429, 500, 502, 503, 504):
+                if attempt > max_retries:
+                    raise OHIPClientError(
+                        f"OHIP indisponível/rate-limited em {method} {path} "
+                        f"(HTTP {resp.status_code}): {resp.text[:400]}"
+                    )
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    wait_s = float(retry_after) + random.uniform(0.2, 0.8)
+                else:
+                    wait_s = min(60.0, (2 ** attempt) + random.uniform(0.3, 1.5))
+                logger.warning(
+                    "HTTP %d em %s %s (resort=%s, tentativa %d/%d). Backoff %.1fs...",
+                    resp.status_code,
+                    method,
+                    path,
+                    hotel_id or "-",
+                    attempt,
+                    max_retries,
+                    wait_s,
+                )
+                await asyncio.sleep(wait_s)
+                continue
+
+            if resp.status_code >= 400:
+                raise OHIPClientError(
+                    f"Erro HTTP {resp.status_code} em {method} {path} "
+                    f"(resort={hotel_id}): {resp.text[:600]}"
+                )
+
+            return resp
+
+        raise OHIPClientError(f"Limite de tentativas excedido para {method} {path}")
+
+    # -------------------------------------------------------------------------
+    # Reservas — Paginação REST (rsv/v1)
+    # -------------------------------------------------------------------------
+    async def iter_reservations_window(
+        self,
+        hotel_id: str,
+        *,
+        start_date: date,
+        end_date: date,
+        search_type: str = "arrival",
+    ) -> AsyncIterator[dict[str, Any]]:
+        """
+        Itera sobre reservas do resort em janela de datas via GET /rsv/v1/hotels/{hotelId}/reservations.
+        search_type:
+          - 'arrival': filtra arrivalStartDate / arrivalEndDate (ideal para backfill histórico estruturado)
+          - 'departure': filtra departureStartDate / departureEndDate (captura check-outs recentes)
+          - 'created': filtra createStartDate / createEndDate (captura vendas novas para reservas futuras)
+        """
+        limit = self.settings.ohip_page_limit
+        offset = 0
+
+        while True:
+            params: dict[str, Any] = {
+                "limit": limit,
+                "offset": offset,
+            }
+            if search_type == "arrival":
+                params["arrivalStartDate"] = start_date.isoformat()
+                params["arrivalEndDate"] = end_date.isoformat()
+            elif search_type == "departure":
+                params["departureStartDate"] = start_date.isoformat()
+                params["departureEndDate"] = end_date.isoformat()
+            elif search_type == "created":
+                params["createdOnStartDate"] = start_date.isoformat()
+                params["createdOnEndDate"] = end_date.isoformat()
+            else:
+                raise ValueError(f"search_type inválido: {search_type}")
+
+            resp = await self.request(
+                "GET",
+                f"/rsv/v1/hotels/{hotel_id}/reservations",
+                hotel_id=hotel_id,
+                params=params,
+                allow_404=True,
+            )
+            if resp.status_code in (204, 404) or not resp.content:
+                break
+
+            payload = resp.json()
+            reservations_block = payload.get("reservations", payload)
+            items: list[dict[str, Any]] = (
+                reservations_block.get("reservationInfo")
+                or reservations_block.get("reservation")
+                or []
+            )
+            if not items:
+                break
+
+            for item in items:
+                yield item
+
+            has_more = bool(
+                reservations_block.get("hasMore")
+                or payload.get("hasMore")
+            )
+            if not has_more and len(items) < limit:
+                break
+
+            offset += limit
+
+    async def get_reservation_detail(
+        self, hotel_id: str, resv_name_id: int | str
+    ) -> Optional[dict[str, Any]]:
+        """Busca detalhes completos da reserva (incluindo pacotes/add-ons e hóspede principal)."""
+        resp = await self.request(
+            "GET",
+            f"/rsv/v1/hotels/{hotel_id}/reservations/{resv_name_id}",
+            hotel_id=hotel_id,
+            params={
+                "fetchInstructions": ["Reservation", "Packages", "PaymentMethods"],
+            },
+            allow_404=True,
+        )
+        if resp.status_code in (204, 404) or not resp.content:
+            return None
+        data = resp.json()
+        resv_list = data.get("reservations", {}).get("reservation", [])
+        if isinstance(resv_list, list) and resv_list:
+            return resv_list[0]
+        return data
+
+    # -------------------------------------------------------------------------
+    # Reservas — Async Bulk API (rsvAsync/v1) quando habilitada no resort
+    # -------------------------------------------------------------------------
+    async def fetch_reservations_async_bulk(
+        self,
+        hotel_id: str,
+        *,
+        start_date: date,
+        end_date: date,
+        poll_interval_sec: float = 5.0,
+        max_Wait_sec: float = 300.0,
+    ) -> list[dict[str, Any]]:
+        """
+        Executa extração assíncrona OHIP (POST -> HEAD 202/201 -> GET) em /rsvAsync/v1.
+        Caso o módulo rsvAsync não esteja habilitado para o tenant, faz fallback transparente
+        para iter_reservations_window.
+        """
+        body = {
+            "criteria": {
+                "hotelId": hotel_id,
+                "arrivalStartDate": start_date.isoformat(),
+                "arrivalEndDate": end_date.isoformat(),
+            }
+        }
+        try:
+            start_resp = await self.request(
+                "POST",
+                f"/rsvAsync/v1/hotels/{hotel_id}/reservations",
+                hotel_id=hotel_id,
+                json_body=body,
+            )
+        except OHIPClientError as exc:
+            logger.warning(
+                "rsvAsync indisponível para %s (%s). Usando fallback REST paginado.",
+                hotel_id,
+                exc,
+            )
+            return [
+                r
+                async for r in self.iter_reservations_window(
+                    hotel_id, start_date=start_date, end_date=end_date, search_type="arrival"
+                )
+            ]
+
+        location = start_resp.headers.get("Location") or ""
+        external_id = location.rstrip("/").split("/")[-1] if location else None
+        if not external_id:
+            data = start_resp.json() if start_resp.content else {}
+            external_id = data.get("id") or data.get("processId")
+
+        if not external_id:
+            raise OHIPClientError(f"rsvAsync não retornou identificador de processo para {hotel_id}")
+
+        status_path = f"/rsvAsync/v1/hotels/{hotel_id}/reservations/{external_id}"
+        deadline = time.monotonic() + max_Wait_sec
+        while time.monotonic() < deadline:
+            head_resp = await self.request("HEAD", status_path, hotel_id=hotel_id)
+            if head_resp.status_code in (200, 201):
+                get_resp = await self.request("GET", status_path, hotel_id=hotel_id)
+                payload = get_resp.json() if get_resp.content else {}
+                return (
+                    payload.get("reservations", {}).get("reservationInfo")
+                    or payload.get("reservations", {}).get("reservation")
+                    or []
+                )
+            await asyncio.sleep(poll_interval_sec)
+
+        raise OHIPClientError(f"Timeout aguardando job rsvAsync {external_id} no resort {hotel_id}")
+
+    # -------------------------------------------------------------------------
+    # Perfis de Hóspedes (crm/v1)
+    # -------------------------------------------------------------------------
+    async def get_profile(
+        self, profile_id: str, hotel_id: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
+        """Consulta ficha completa do perfil no OPERA Cloud CRM."""
+        resp = await self.request(
+            "GET",
+            f"/crm/v1/profiles/{profile_id}",
+            hotel_id=hotel_id,
+            params={
+                "fetchInstructions": [
+                    "Profile",
+                    "Communication",
+                    "Address",
+                    "Identification",
+                ]
+            },
+            allow_404=True,
+        )
+        if resp.status_code in (204, 404) or not resp.content:
+            return None
+        return resp.json()
+
+    # -------------------------------------------------------------------------
+    # Fólios e Transações de Consumo (csh/v1)
+    # -------------------------------------------------------------------------
+    async def get_reservation_folios(
+        self, hotel_id: str, resv_name_id: int | str
+    ) -> Optional[dict[str, Any]]:
+        """Consulta janelas de fólio e lançamentos (postings) de uma reserva."""
+        resp = await self.request(
+            "GET",
+            f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios",
+            hotel_id=hotel_id,
+            params={
+                "includeFolioHistory": "true",
+                "fetchInstructions": ["Postings", "Totalbalance"],
+            },
+            allow_404=True,
+        )
+        if resp.status_code in (204, 404) or not resp.content:
+            return None
+        return resp.json()
