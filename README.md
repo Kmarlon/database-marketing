@@ -87,6 +87,8 @@ Como o `compose.yaml` já aponta o `build.context` diretamente para `https://git
 4. Clique em **Deploy**. O Docker baixará o código direto do GitHub, construirá a imagem com `sql/` e `config/mappings.yaml` embutidos, criará os schemas no PostgreSQL e ativará o agendamento.
 5. **Para atualizar o código no futuro:** basta fazer `git push` para a branch `main` no GitHub e clicar em **Update / Rebuild** no Dockge!
 
+> **Alternativa ainda mais rápida (via GitHub Actions / GHCR):** todo `push` na `main` executa o workflow `.github/workflows/docker-publish.yml`, roda os testes unitários e publica automaticamente a imagem pronta em `ghcr.io/kmarlon/database-marketing:latest`. Se preferir não fazer build no servidor do Dockge, basta remover o bloco `build:` do `compose.yaml` e usar `image: ghcr.io/kmarlon/database-marketing:latest`.
+
 ---
 
 ## 4. Comandos Operacionais (Terminal do Dockge ou SSH)

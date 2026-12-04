@@ -1,0 +1,136 @@
+import unittest
+from datetime import date
+from decimal import Decimal
+
+from src.parsers import (
+    normalize_cpf,
+    parse_folio_postings,
+    parse_profile,
+    parse_reservation,
+)
+
+
+class TestParsers(unittest.TestCase):
+    def test_normalize_cpf_valid_and_invalid(self) -> None:
+        self.assertEqual(normalize_cpf("529.982.247-25"), ("52998224725", "529.982.247-25", True))
+        self.assertEqual(normalize_cpf("52998224725"), ("52998224725", "529.982.247-25", True))
+        self.assertEqual(normalize_cpf("000.000.000-00"), (None, None, False))
+        self.assertEqual(normalize_cpf("11111111111"), (None, None, False))
+        self.assertEqual(normalize_cpf("12345678900"), (None, None, False))
+        self.assertEqual(normalize_cpf(None), (None, None, False))
+
+    def test_parse_reservation_and_packages(self) -> None:
+        summary = {
+            "reservationIdList": [
+                {"type": "Reservation", "id": "102030"},
+                {"type": "Confirmation", "id": "CNF9988"},
+            ],
+            "reservationStatus": "Checked Out",
+            "createDateTime": "2026-10-01T12:00:00Z",
+            "lastModifyDateTime": "2026-10-15T14:00:00Z",
+            "roomStay": {
+                "arrivalDate": "2026-10-10",
+                "departureDate": "2026-10-14",
+                "total": {"amount": 4500.5},
+                "ratePlanCode": "BAR",
+                "sourceCode": "DIRECT_WEB",
+                "guestCounts": {"adults": 2, "children": 1},
+            },
+            "reservationGuests": [
+                {
+                    "primary": True,
+                    "profileInfo": {"profileIdList": [{"id": "PRF1"}]},
+                }
+            ],
+            "packages": [
+                {
+                    "packageCode": "KITE01",
+                    "description": "Aula Escola de Kite",
+                    "amount": 600,
+                }
+            ],
+        }
+        parsed = parse_reservation("MAGNA", summary)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["resv_name_id"], 102030)
+        self.assertEqual(parsed["numero_reserva"], "CNF9988")
+        self.assertEqual(parsed["primary_profile_id"], "PRF1")
+        self.assertEqual(parsed["data_checkin"], date(2026, 10, 10))
+        self.assertEqual(parsed["data_checkout"], date(2026, 10, 14))
+        self.assertEqual(parsed["room_nights"], 4)
+        self.assertEqual(parsed["valor_reserva"], Decimal("4500.50"))
+        self.assertEqual(parsed["qtd_adultos"], 2)
+        self.assertEqual(parsed["qtd_criancas"], 1)
+        self.assertEqual(len(parsed["packages"]), 1)
+        self.assertEqual(parsed["packages"][0]["package_code"], "KITE01")
+
+    def test_parse_profile(self) -> None:
+        payload = {
+            "profileDetails": {
+                "customer": {
+                    "personName": [{"givenName": "Sara", "surname": "Bacelar"}],
+                    "gender": "F",
+                    "birthDate": "1990-05-15",
+                    "taxInfo": {"tax1No": "52998224725"},
+                },
+                "emails": {
+                    "emailInfo": [
+                        {"email": {"emailAddress": "SARA@CARMEL.COM.BR", "primaryInd": True}}
+                    ]
+                },
+                "addresses": {
+                    "addressInfo": [
+                        {
+                            "address": {
+                                "cityName": "Fortaleza",
+                                "state": "CE",
+                                "country": {"code": "BR"},
+                                "primaryInd": True,
+                            }
+                        }
+                    ]
+                },
+            }
+        }
+        parsed = parse_profile("PRF1", payload)
+        self.assertTrue(parsed["cpf_valido"])
+        self.assertEqual(parsed["cpf_normalizado"], "52998224725")
+        self.assertEqual(parsed["nome_completo"], "Sara Bacelar")
+        self.assertEqual(parsed["email"], "sara@carmel.com.br")
+        self.assertEqual(parsed["sexo"], "Feminino")
+        self.assertEqual(parsed["cidade"], "Fortaleza")
+
+    def test_parse_folio_postings(self) -> None:
+        payload = {
+            "reservationFolioInformation": {
+                "folioWindows": [
+                    {
+                        "folios": [
+                            {
+                                "postings": [
+                                    {
+                                        "transactionNo": "9001",
+                                        "transactionCode": "4100",
+                                        "revenueGroup": "SPA",
+                                        "description": "Spa Caudalie Massagem",
+                                        "postedAmount": {"amount": 420.0},
+                                        "transactionDate": "2026-10-12",
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+        postings = parse_folio_postings("MAGNA", 102030, payload)
+        self.assertEqual(len(postings), 1)
+        self.assertEqual(postings[0]["posting_key"], "FOLIO:9001")
+        self.assertEqual(postings[0]["trx_code"], "4100")
+        self.assertEqual(postings[0]["revenue_group"], "SPA")
+        self.assertEqual(postings[0]["valor_lancamento"], Decimal("420.00"))
+
+
+if __name__ == "__main__":
+    unittest.main()
