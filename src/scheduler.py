@@ -24,6 +24,8 @@ async def run_daemon() -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout,
     )
+    # Silencia o log INFO a cada 60s do job de heartbeat no painel do Dockge
+    logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
 
     logger.info("Iniciando serviço Carmel OHIP ETL (Timezone=%s)...", settings.tz)
     repo = DatabaseRepository(settings)
