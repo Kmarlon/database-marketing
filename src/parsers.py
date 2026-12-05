@@ -22,6 +22,21 @@ _SEXO_MAP = {
 }
 
 
+_STATUS_NORMALIZE = {
+    "CHECKEDOUT": "CHECKED OUT",
+    "CHECKED_OUT": "CHECKED OUT",
+    "CHECKEDIN": "CHECKED IN",
+    "CHECKED_IN": "CHECKED IN",
+    "INHOUSE": "IN HOUSE",
+    "IN_HOUSE": "IN HOUSE",
+    "NOSHOW": "NO SHOW",
+    "NO_SHOW": "NO SHOW",
+    "DUEIN": "DUE IN",
+    "DUEOUT": "DUE OUT",
+    "CANCELED": "CANCELLED",
+}
+
+
 # -----------------------------------------------------------------------------
 # Normalização e Validação Algorítmica de CPF (Proteção contra CPFs dummy)
 # -----------------------------------------------------------------------------
@@ -204,22 +219,28 @@ def parse_reservation(
         or src.get("createDateTime")
     )
 
-    status_reserva = str(
+    raw_status = str(
         src.get("reservationStatus")
         or summary_payload.get("reservationStatus")
+        or src.get("computedReservationStatus")
         or room_stay.get("roomStayStatus")
         or "UNKNOWN"
-    ).upper()
+    ).strip().upper()
+    status_reserva = _STATUS_NORMALIZE.get(raw_status, raw_status)
 
     # Room nights
     room_nights = _parse_int(room_stay.get("numberOfNights") or time_span.get("durationInDays"))
     if room_nights is None and data_checkin and data_checkout:
         room_nights = max(0, (data_checkout - data_checkin).days)
 
-    # Valor total da reserva
+    # Valor total da reserva (OPERA OHIP retorna em totalAmount, total ou revenuesAndBalances.totalRevenue)
+    revenues = src.get("revenuesAndBalances") or summary_payload.get("revenuesAndBalances") or {}
     valor_reserva = (
-        _parse_decimal(room_stay.get("total"))
+        _parse_decimal(room_stay.get("totalAmount"))
+        or _parse_decimal(room_stay.get("total"))
+        or _parse_decimal(revenues.get("totalRevenue"))
         or _parse_decimal(room_stay.get("balance"))
+        or _parse_decimal(summary_payload.get("roomStay", {}).get("totalAmount"))
         or _parse_decimal(summary_payload.get("roomStay", {}).get("total"))
     )
     if valor_reserva is None:

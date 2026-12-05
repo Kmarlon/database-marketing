@@ -225,18 +225,17 @@ class OHIPClient:
     ) -> AsyncIterator[dict[str, Any]]:
         """
         Itera sobre reservas do resort em janela de datas via GET /rsv/v1/hotels/{hotelId}/reservations.
-        search_type:
-          - 'arrival': filtra arrivalStartDate / arrivalEndDate (ideal para backfill histórico estruturado)
-          - 'departure': filtra departureStartDate / departureEndDate (captura check-outs recentes)
-          - 'created': filtra createStartDate / createEndDate (captura vendas novas para reservas futuras)
+        Nota: na OHIP RSV v1 da rede Carmel, `offset` é o índice de página (0, 1, 2...).
         """
         limit = self.settings.ohip_page_limit
-        offset = 0
+        max_pages = 50
+        seen_keys: set[str] = set()
 
-        while True:
+        for page in range(max_pages):
             params: dict[str, Any] = {
                 "limit": limit,
-                "offset": offset,
+                "offset": page,
+                "fetchInstructions": ["Reservation", "RevenuesAndBalances"],
             }
             if search_type == "arrival":
                 params["arrivalStartDate"] = start_date.isoformat()
@@ -270,28 +269,32 @@ class OHIPClient:
             if not items:
                 break
 
+            new_in_page = 0
             for item in items:
-                yield item
+                id_list = item.get("reservationIdList") or []
+                key = str(id_list[0].get("id")) if isinstance(id_list, list) and id_list and isinstance(id_list[0], dict) else str(id(item))
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    new_in_page += 1
+                    yield item
 
             has_more = bool(
                 reservations_block.get("hasMore")
                 or payload.get("hasMore")
             )
-            if not has_more and len(items) < limit:
+            if not has_more or new_in_page == 0:
                 break
-
-            offset += limit
 
     async def get_reservation_detail(
         self, hotel_id: str, resv_name_id: int | str
     ) -> Optional[dict[str, Any]]:
-        """Busca detalhes completos da reserva (incluindo pacotes/add-ons e hóspede principal)."""
+        """Busca detalhes completos da reserva (usa fetchInstructions homologados na OHIP)."""
         resp = await self.request(
             "GET",
             f"/rsv/v1/hotels/{hotel_id}/reservations/{resv_name_id}",
             hotel_id=hotel_id,
             params={
-                "fetchInstructions": ["Reservation", "Packages", "PaymentMethods"],
+                "fetchInstructions": ["Reservation", "RevenuesAndBalances"],
             },
             allow_404=True,
         )
@@ -384,12 +387,7 @@ class OHIPClient:
             f"/crm/v1/profiles/{profile_id}",
             hotel_id=hotel_id,
             params={
-                "fetchInstructions": [
-                    "Profile",
-                    "Communication",
-                    "Address",
-                    "Identification",
-                ]
+                "fetchInstructions": ["Profile", "Communication", "Address"],
             },
             allow_404=True,
         )
@@ -409,8 +407,7 @@ class OHIPClient:
             f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios",
             hotel_id=hotel_id,
             params={
-                "includeFolioHistory": "true",
-                "fetchInstructions": ["Postings", "Totalbalance"],
+                "fetchInstructions": ["Postings"],
             },
             allow_404=True,
         )

@@ -111,7 +111,15 @@ class CarmelETLPipeline:
             resv_id = base_parsed["resv_name_id"]
             detail_payload = None
             if self.settings.ohip_fetch_reservation_detail:
-                detail_payload = await ohip.get_reservation_detail(resort_code, resv_id)
+                try:
+                    detail_payload = await ohip.get_reservation_detail(resort_code, resv_id)
+                except Exception as exc:
+                    logger.warning(
+                        "[%s] Falha ao buscar detalhe da reserva %s (seguindo com resumo): %s",
+                        resort_code,
+                        resv_id,
+                        exc,
+                    )
 
             final_parsed = parse_reservation(resort_code, raw_item, detail_payload) or base_parsed
             enriched_reservations.append(final_parsed)
@@ -123,10 +131,18 @@ class CarmelETLPipeline:
                 self.settings.ohip_fetch_folios
                 and final_parsed.get("status_reserva") in FOLIO_ELIGIBLE_STATUSES
             ):
-                folio_payload = await ohip.get_reservation_folios(resort_code, resv_id)
-                if folio_payload:
-                    postings = parse_folio_postings(resort_code, resv_id, folio_payload)
-                    all_transactions.extend(postings)
+                try:
+                    folio_payload = await ohip.get_reservation_folios(resort_code, resv_id)
+                    if folio_payload:
+                        postings = parse_folio_postings(resort_code, resv_id, folio_payload)
+                        all_transactions.extend(postings)
+                except Exception as exc:
+                    logger.warning(
+                        "[%s] Falha ao buscar fólio da reserva %s (seguindo sem lançamentos): %s",
+                        resort_code,
+                        resv_id,
+                        exc,
+                    )
 
         # Executa em sub-lotes de 50 tasks para manter consumo de memória baixo e atualizar heartbeat
         batch_size = 50
@@ -158,9 +174,17 @@ class CarmelETLPipeline:
         profiles_parsed: list[dict[str, Any]] = []
 
         async def _fetch_profile(pid: str) -> None:
-            prof_json = await ohip.get_profile(pid, hotel_id=resort_code)
-            if prof_json:
-                profiles_parsed.append(parse_profile(pid, prof_json))
+            try:
+                prof_json = await ohip.get_profile(pid, hotel_id=resort_code)
+                if prof_json:
+                    profiles_parsed.append(parse_profile(pid, prof_json))
+            except Exception as exc:
+                logger.warning(
+                    "[%s] Falha ao buscar perfil %s (seguindo demais perfis): %s",
+                    resort_code,
+                    pid,
+                    exc,
+                )
 
         for idx in range(0, len(profiles_to_fetch), batch_size):
             sub_pids = profiles_to_fetch[idx : idx + batch_size]
