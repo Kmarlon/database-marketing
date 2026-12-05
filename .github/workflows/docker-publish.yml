@@ -110,7 +110,7 @@ jobs:
         env:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DOCKGE_STACK_DIR: ${{ secrets.DOCKGE_STACK_DIR || '/opt/stacks/carmel-ohip-etl' }}
+          DOCKGE_STACK_DIR: ${{ secrets.DOCKGE_STACK_DIR || '/opt/stacks/carmeldb_etl_crm' }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
