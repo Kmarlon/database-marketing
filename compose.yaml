@@ -1,60 +1,26 @@
 # ============================================================================
-# Stack Dockge — Serviço ETL OHIP -> PostgreSQL (Carmel Hotéis)
+# Stack Dockge — carmel-ohip-etl (CRM & Inteligência Comercial — Carmel Hotéis)
 # Imagem publicada automaticamente pelo GitHub Actions no GHCR a cada push na main.
+# Conecta ao PostgreSQL local via rede externa `db-net`. Segredos no painel .env do Dockge.
 # ============================================================================
+
+x-logs: &logs-padrao
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 
 services:
   carmel-ohip-etl:
     image: ghcr.io/kmarlon/database-marketing:latest
     container_name: carmel-ohip-etl
     restart: unless-stopped
-    environment:
-      # --- Banco de Dados PostgreSQL Externo ---
-      DB_HOST: ${DB_HOST}
-      DB_PORT: ${DB_PORT:-5432}
-      DB_NAME: ${DB_NAME:-crm_marketing}
-      DB_USER: ${DB_USER}
-      DB_PASSWORD: ${DB_PASSWORD}
-      DB_SSLMODE: ${DB_SSLMODE:-prefer}
+    env_file: .env
+    stop_grace_period: 5m
+    logging: *logs-padrao
+    networks:
+      - db-net
 
-      # --- Credenciais OHIP ---
-      OHIP_GATEWAY_URL: ${OHIP_GATEWAY_URL}
-      OHIP_CLIENT_ID: ${OHIP_CLIENT_ID}
-      OHIP_CLIENT_SECRET: ${OHIP_CLIENT_SECRET}
-      OHIP_APP_KEY: ${OHIP_APP_KEY}
-      OHIP_ENTERPRISE_ID: ${OHIP_ENTERPRISE_ID:-}
-      OHIP_AUTH_SCOPE: ${OHIP_AUTH_SCOPE:-urn:opc:hgbu:ws:__myscopes__}
-      OHIP_GRANT_TYPE: ${OHIP_GRANT_TYPE:-client_credentials}
-      OHIP_USERNAME: ${OHIP_USERNAME:-}
-      OHIP_PASSWORD: ${OHIP_PASSWORD:-}
-
-      # --- Limites de Proteção da Produção ---
-      OHIP_MAX_CONCURRENCY: ${OHIP_MAX_CONCURRENCY:-3}
-      OHIP_PAGE_LIMIT: ${OHIP_PAGE_LIMIT:-100}
-      OHIP_MIN_INTERVAL_MS: ${OHIP_MIN_INTERVAL_MS:-150}
-      OHIP_REQUEST_TIMEOUT_SEC: ${OHIP_REQUEST_TIMEOUT_SEC:-45}
-      OHIP_MAX_RETRIES: ${OHIP_MAX_RETRIES:-5}
-      OHIP_FETCH_RESERVATION_DETAIL: ${OHIP_FETCH_RESERVATION_DETAIL:-true}
-      OHIP_FETCH_FOLIOS: ${OHIP_FETCH_FOLIOS:-true}
-
-      # --- Agendamento e Operação ---
-      TZ: ${TZ:-America/Fortaleza}
-      ETL_CRON_SCHEDULE: ${ETL_CRON_SCHEDULE:-30 2 * * *}
-      ETL_RUN_ON_STARTUP: ${ETL_RUN_ON_STARTUP:-false}
-      ETL_SYNC_YAML_ON_STARTUP: ${ETL_SYNC_YAML_ON_STARTUP:-true}
-      ETL_BACKFILL_CHUNK_DAYS: ${ETL_BACKFILL_CHUNK_DAYS:-15}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "5"
-    # Caso o PostgreSQL rode em outra stack Docker no MESMO host via rede externa,
-    # descomente os blocos abaixo:
-    # networks:
-    #   - postgres_external_net
-
-# networks:
-#   postgres_external_net:
-#     external: true
-#     name: nome_da_rede_do_postgres
+networks:
+  db-net:
+    external: true

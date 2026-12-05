@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Optional
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,18 +18,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- Banco de Dados PostgreSQL Externo ---
-    db_host: str = Field(default="localhost", alias="DB_HOST")
+    # --- Banco de Dados PostgreSQL (rede db-net ou URL completa) ---
+    database_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("DATABASE_URL", "PG_URL"),
+    )
+    db_host: str = Field(default="postgres", alias="DB_HOST")
     db_port: int = Field(default=5432, alias="DB_PORT")
     db_name: str = Field(default="crm_marketing", alias="DB_NAME")
     db_user: str = Field(default="postgres", alias="DB_USER")
     db_password: str = Field(default="", alias="DB_PASSWORD")
     db_sslmode: str = Field(default="prefer", alias="DB_SSLMODE")
 
-    # --- Credenciais OHIP (Oracle Hospitality Integration Platform) ---
+    # --- Credenciais OHIP (compatível com nomes OHIP_GATEWAY / OHIP_SCOPE usados na rede Carmel) ---
     ohip_gateway_url: str = Field(
         default="https://mtce4.oraclehospitality.us-ashburn-1.ocs.oraclecloud.com",
-        alias="OHIP_GATEWAY_URL",
+        validation_alias=AliasChoices("OHIP_GATEWAY_URL", "OHIP_GATEWAY", "OHIP_HOST"),
     )
     ohip_client_id: str = Field(default="", alias="OHIP_CLIENT_ID")
     ohip_client_secret: str = Field(default="", alias="OHIP_CLIENT_SECRET")
@@ -37,7 +41,7 @@ class Settings(BaseSettings):
     ohip_enterprise_id: Optional[str] = Field(default=None, alias="OHIP_ENTERPRISE_ID")
     ohip_auth_scope: str = Field(
         default="urn:opc:hgbu:ws:__myscopes__",
-        alias="OHIP_AUTH_SCOPE",
+        validation_alias=AliasChoices("OHIP_AUTH_SCOPE", "OHIP_SCOPE"),
     )
     # Alguns ambientes OHIP (SSD) exigem grant_type=password com usuário/senha de integração;
     # ambientes OCIM (recomendado Oracle) utilizam client_credentials.
@@ -74,6 +78,8 @@ class Settings(BaseSettings):
 
     @property
     def pg_conninfo(self) -> str:
+        if self.database_url:
+            return self.database_url
         return (
             f"host={self.db_host} "
             f"port={self.db_port} "
