@@ -83,59 +83,6 @@ class Settings(BaseSettings):
         alias="HEARTBEAT_FILE",
     )
 
-    # --- Carmel Inteligência CRM (Copilot API + Gemini + Controle por E-mail) ---
-    copilot_api_key: str = Field(default="", alias="COPILOT_API_KEY")
-    copilot_gemini_api_key: str = Field(
-        default="",
-        validation_alias=AliasChoices("COPILOT_GEMINI_API_KEY", "GEMINI_API_KEY"),
-    )
-    copilot_gemini_model: str = Field(
-        default="gemini-2.5-flash",
-        alias="COPILOT_GEMINI_MODEL",
-    )
-    copilot_db_url: Optional[str] = Field(default=None, alias="COPILOT_DB_URL")
-    copilot_db_user: str = Field(default="copilot_ro", alias="COPILOT_DB_USER")
-    copilot_db_password: str = Field(default="", alias="COPILOT_DB_PASSWORD")
-    copilot_allowed_domains: str = Field(default="", alias="COPILOT_ALLOWED_DOMAINS")
-    copilot_allowed_emails: str = Field(default="", alias="COPILOT_ALLOWED_EMAILS")
-    copilot_pii_emails: str = Field(default="", alias="COPILOT_PII_EMAILS")
-    copilot_max_rows: int = Field(default=200, alias="COPILOT_MAX_ROWS")
-    copilot_statement_timeout_ms: int = Field(default=8000, alias="COPILOT_STATEMENT_TIMEOUT_MS")
-
-    @property
-    def copilot_allowed_domains_set(self) -> set[str]:
-        return {
-            d.strip().lower().lstrip("@")
-            for d in self.copilot_allowed_domains.split(",")
-            if d.strip()
-        }
-
-    @property
-    def copilot_allowed_emails_set(self) -> set[str]:
-        return {e.strip().lower() for e in self.copilot_allowed_emails.split(",") if e.strip()}
-
-    @property
-    def copilot_pii_emails_set(self) -> set[str]:
-        return {e.strip().lower() for e in self.copilot_pii_emails.split(",") if e.strip()}
-
-    @property
-    def copilot_pg_conninfo(self) -> str:
-        """Conexão somente-leitura (`copilot_ro`) com trava física no Postgres."""
-        if self.copilot_db_url:
-            return self.copilot_db_url
-        if self.copilot_db_password:
-            return (
-                f"host={self.db_host} "
-                f"port={self.db_port} "
-                f"dbname={self.db_name} "
-                f"user={self.copilot_db_user} "
-                f"password={self.copilot_db_password} "
-                f"sslmode={self.db_sslmode}"
-            )
-        # Fallback seguro caso copilot_ro ainda não tenha sido configurado:
-        # ainda assim a API força SET TRANSACTION READ ONLY + statement_timeout.
-        return self.pg_conninfo
-
     @property
     def pg_conninfo(self) -> str:
         if self.database_url:

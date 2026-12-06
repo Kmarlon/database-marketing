@@ -21,22 +21,6 @@ services:
     networks:
       - db-net
 
-  carmel-copilot-api:
-    image: ghcr.io/kmarlon/database-marketing:latest
-    container_name: carmel-copilot-api
-    command: ["uvicorn", "src.copilot.api:app", "--host", "0.0.0.0", "--port", "8000"]
-    restart: unless-stopped
-    env_file: .env
-    logging: *logs-padrao
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    networks:
-      - db-net
-
 networks:
   db-net:
     external: true
