@@ -347,15 +347,28 @@ ON CONFLICT (cpf_normalizado) DO UPDATE SET
 --          e extração estruturada dos itens (pratos/bebidas) do Simphony
 -- ----------------------------------------------------------------------------
 UPDATE crm_staging.stg_ohip_check_details
-SET check_text = NULLIF(TRIM(payload_json->>'checkDetailsInfo'), '')
+SET check_text = NULLIF(BTRIM(payload_json->>'checkDetailsInfo', E' \t\r\n'), '')
 WHERE check_text IS NULL
-  AND NULLIF(TRIM(payload_json->>'checkDetailsInfo'), '') IS NOT NULL;
+  AND NULLIF(BTRIM(payload_json->>'checkDetailsInfo', E' \t\r\n'), '') IS NOT NULL;
 
 UPDATE crm_staging.stg_ohip_check_details
-SET check_date = TO_DATE(
-    (REGEXP_MATCH(check_text, '([0-9]{2}/[0-9]{2}/[0-9]{4})'))[1],
-    'MM/DD/YYYY'
-)
+SET check_date = CASE
+    WHEN (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[1]::INTEGER BETWEEN 1 AND 12
+     AND (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[2]::INTEGER BETWEEN 1 AND 31
+    THEN MAKE_DATE(
+        (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[3]::INTEGER,
+        (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[1]::INTEGER,
+        (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[2]::INTEGER
+    )
+    WHEN (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[2]::INTEGER BETWEEN 1 AND 12
+     AND (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[1]::INTEGER BETWEEN 1 AND 31
+    THEN MAKE_DATE(
+        (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[3]::INTEGER,
+        (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[2]::INTEGER,
+        (REGEXP_MATCH(check_text, '([0-9]{2})/([0-9]{2})/([0-9]{4})'))[1]::INTEGER
+    )
+    ELSE NULL
+END
 WHERE check_date IS NULL
   AND check_text ~ '[0-9]{2}/[0-9]{2}/[0-9]{4}';
 
@@ -367,7 +380,7 @@ WITH linhas_check AS (
         f.cpf_normalizado,
         COALESCE(c.check_date, f.data_checkin) AS data_consumo,
         u.linha_no,
-        TRIM(u.linha_txt) AS linha_txt
+        BTRIM(u.linha_txt, E' \t\r') AS linha_txt
     FROM crm_staging.stg_ohip_check_details c
     LEFT JOIN crm_opera.fato_reserva_consumo f
         ON f.resort = c.resort
@@ -376,7 +389,7 @@ WITH linhas_check AS (
         WITH ORDINALITY AS u(linha_txt, linha_no)
     WHERE c.check_text IS NOT NULL
 ),
-itens_extraidos AS (
+matches_check AS (
     SELECT
         resort,
         check_no,
@@ -384,20 +397,23 @@ itens_extraidos AS (
         resv_name_id,
         cpf_normalizado,
         data_consumo,
-        (REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[\.,][0-9]{2})$'))[1]::INTEGER AS quantidade,
-        REGEXP_REPLACE(
-            TRIM((REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[\.,][0-9]{2})$'))[2]),
-            '\s+',
-            ' ',
-            'g'
-        ) AS item_nome,
-        REPLACE(
-            (REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[\.,][0-9]{2})$'))[3],
-            ',',
-            '.'
-        )::NUMERIC(14, 2) AS valor_item
+        REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[.,][0-9]{2})$') AS m
     FROM linhas_check
-    WHERE linha_txt ~ '^[0-9]+\s+.+?\s+(?:R\$)?-?[0-9]+[\.,][0-9]{2}$'
+    WHERE linha_txt <> ''
+),
+itens_extraidos AS (
+    SELECT
+        resort,
+        check_no,
+        linha_no,
+        resv_name_id,
+        cpf_normalizado,
+        data_consumo,
+        m[1]::INTEGER AS quantidade,
+        REGEXP_REPLACE(BTRIM(m[2], E' \t'), '\s+', ' ', 'g') AS item_nome,
+        REPLACE(m[3], ',', '.')::NUMERIC(14, 2) AS valor_item
+    FROM matches_check
+    WHERE m IS NOT NULL
 )
 INSERT INTO crm_opera.fato_consumo_simphony_itens (
     resort,
