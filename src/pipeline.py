@@ -29,6 +29,16 @@ def _to_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
+def _collect_all_keys(obj: Any, out: set[str]) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.add(str(k))
+            _collect_all_keys(v, out)
+    elif isinstance(obj, list):
+        for item in obj[:5]:
+            _collect_all_keys(item, out)
+
+
 def touch_heartbeat(settings: Settings) -> None:
     try:
         settings.heartbeat_file.parent.mkdir(parents=True, exist_ok=True)
@@ -197,20 +207,40 @@ class CarmelETLPipeline:
                     elif not logged_empty_folio:
                         logged_empty_folio = True
                         diag_obj = history_payload or folio_payload
-                        sample = json.dumps(diag_obj, ensure_ascii=False)[:1500]
+                        all_keys: set[str] = set()
+                        _collect_all_keys(diag_obj, all_keys)
+                        # Remove janelas vazias só para a amostra mostrar a janela real com saldo
+                        compact = diag_obj
+                        if isinstance(diag_obj, dict):
+                            rfi = diag_obj.get("reservationFolioInformation")
+                            if isinstance(rfi, dict) and isinstance(rfi.get("folioWindows"), list):
+                                non_empty = [
+                                    w for w in rfi["folioWindows"]
+                                    if isinstance(w, dict) and w.get("emptyWindow") is False
+                                ]
+                                compact = {
+                                    "non_empty_windows": non_empty[:2],
+                                    "rfi_keys": list(rfi.keys()),
+                                    "trxCodesInfo_sample": (diag_obj.get("trxCodesInfo") or [])[:5],
+                                    "targeted_windows_count": len(diag_obj.get("_targetedWindows") or []),
+                                }
+                        sample = json.dumps(compact, ensure_ascii=False)[:1800]
                         if self._last_folio_diagnostic is None:
                             self._last_folio_diagnostic = {
                                 "resort": resort_code,
                                 "resv_name_id": resv_id,
                                 "status_reserva": final_parsed.get("status_reserva"),
-                                "top_keys": list(diag_obj.keys()) if isinstance(diag_obj, dict) else type(diag_obj).__name__,
+                                "working_instructions": ohip._folio_working_instructions,
+                                "all_nested_keys": sorted(all_keys),
                                 "sample": sample,
                             }
                         logger.info(
-                            "[%s] Diagnóstico: fólio sem postings extraídos (resv=%s, status=%s). Amostra: %s",
+                            "[%s] Diagnóstico: fólio sem postings (resv=%s, status=%s, instructions=%s). Keys=%s | Amostra=%s",
                             resort_code,
                             resv_id,
                             final_parsed.get("status_reserva"),
+                            ohip._folio_working_instructions,
+                            sorted(all_keys),
                             sample,
                         )
                 except Exception as exc:

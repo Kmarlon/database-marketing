@@ -408,7 +408,10 @@ class OHIPClient:
         folio_window_no: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:
         path = f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios"
-        base_extra: dict[str, Any] = {"includeFolioHistory": "true"}
+        base_extra: dict[str, Any] = {
+            "includeFolioHistory": "true",
+            "limit": 200,
+        }
         if folio_window_no is not None:
             base_extra["folioWindowNo"] = folio_window_no
 
@@ -416,9 +419,8 @@ class OHIPClient:
             instruction_candidates = [self._folio_working_instructions]
         else:
             instruction_candidates = [
+                ["Postings", "Transactioncodes", "Windowbalances", "Totalbalance"],
                 ["Folio", "Postings", "Transactioncodes"],
-                ["Folio", "Postings"],
-                ["Postings", "Windowbalances", "Transactioncodes"],
                 ["Postings", "Transactioncodes"],
                 ["Postings"],
             ]
