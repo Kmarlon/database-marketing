@@ -397,7 +397,10 @@ matches_check AS (
         resv_name_id,
         cpf_normalizado,
         data_consumo,
-        REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[.,][0-9]{2})$') AS m
+        REGEXP_MATCH(
+            linha_txt,
+            '^([0-9]+)[[:space:]]+(.+)[[:space:]]+R?\$?(-?[0-9]+[.,][0-9]{2})$'
+        ) AS m
     FROM linhas_check
     WHERE linha_txt <> ''
 ),
@@ -410,7 +413,16 @@ itens_extraidos AS (
         cpf_normalizado,
         data_consumo,
         m[1]::INTEGER AS quantidade,
-        REGEXP_REPLACE(BTRIM(m[2], E' \t'), '\s+', ' ', 'g') AS item_nome,
+        REGEXP_REPLACE(
+            REGEXP_REPLACE(
+                BTRIM(m[2], E' \t'),
+                '[[:space:]]+@[[:space:]]+[0-9]+[.,][0-9]{2}$',
+                ''
+            ),
+            '[[:space:]]+',
+            ' ',
+            'g'
+        ) AS item_nome,
         REPLACE(m[3], ',', '.')::NUMERIC(14, 2) AS valor_item
     FROM matches_check
     WHERE m IS NOT NULL
