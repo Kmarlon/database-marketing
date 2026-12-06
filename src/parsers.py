@@ -573,29 +573,36 @@ def parse_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 # Extração de Fólios e Lançamentos (csh/v1)
 # -----------------------------------------------------------------------------
 def _index_trx_codes(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """Indexa a tabela auxiliar trxCodesInfo (quando retornada pelo csh/v1) por transactionCode."""
+    """Indexa a tabela auxiliar trxCodesInfo (inclusive dentro de _targetedWindows) por transactionCode."""
     index: dict[str, dict[str, str]] = {}
-    raw_codes = payload.get("trxCodesInfo") or payload.get("transactionCodes") or []
-    if isinstance(raw_codes, dict):
-        raw_codes = raw_codes.get("trxCodeInfo") or raw_codes.get("transactionCode") or [raw_codes]
-    if not isinstance(raw_codes, list):
-        return index
-    for item in raw_codes:
-        if not isinstance(item, dict):
-            continue
-        code = str(item.get("transactionCode") or item.get("code") or "").strip().upper()
-        if not code:
-            continue
-        index[code] = {
-            "description": str(item.get("description") or "").strip(),
-            "group": str(
-                item.get("transactionGroup")
-                or item.get("groupCode")
-                or item.get("revenueGroup")
-                or ""
-            ).strip(),
-            "subgroup": str(item.get("transactionSubGroup") or item.get("subGroupCode") or "").strip(),
-        }
+
+    def _collect(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        raw_codes = node.get("trxCodesInfo") or node.get("transactionCodes") or []
+        if isinstance(raw_codes, dict):
+            raw_codes = raw_codes.get("trxCodeInfo") or raw_codes.get("transactionCode") or [raw_codes]
+        if isinstance(raw_codes, list):
+            for item in raw_codes:
+                if not isinstance(item, dict):
+                    continue
+                code = str(item.get("transactionCode") or item.get("code") or "").strip().upper()
+                if not code:
+                    continue
+                index[code] = {
+                    "description": str(item.get("description") or "").strip(),
+                    "group": str(
+                        item.get("transactionGroup")
+                        or item.get("groupCode")
+                        or item.get("revenueGroup")
+                        or ""
+                    ).strip(),
+                    "subgroup": str(item.get("transactionSubGroup") or item.get("subGroupCode") or "").strip(),
+                }
+        for tw in node.get("_targetedWindows") or []:
+            _collect(tw)
+
+    _collect(payload)
     return index
 
 
@@ -699,3 +706,50 @@ def parse_folio_postings(
         )
 
     return results
+
+
+# -----------------------------------------------------------------------------
+# Extração de Detalhes de Check / Comanda do Simphony (csh/v1/check/{checkNo})
+# -----------------------------------------------------------------------------
+def parse_check_details(
+    resort: str,
+    check_no: str,
+    resv_name_id: Optional[int],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Extrai o texto detalhado da comanda do Simphony (`checkText`) gravado no OPERA.
+    Remove eventual `checkImage` base64 do payload_json para não inflar o PostgreSQL.
+    """
+    details = payload.get("checkDetails") or payload.get("guestCheckDetails") or payload
+    if isinstance(details, list) and details:
+        details = details[0]
+    if not isinstance(details, dict):
+        details = {}
+
+    check_text = str(
+        details.get("checkText")
+        or details.get("text")
+        or details.get("receiptText")
+        or ""
+    ).strip() or None
+    check_date = _parse_date(details.get("checkDate") or details.get("businessDate"))
+    tem_imagem = bool(details.get("checkImage"))
+
+    clean_payload = dict(payload)
+    if isinstance(clean_payload.get("checkDetails"), dict) and "checkImage" in clean_payload["checkDetails"]:
+        clean_details = dict(clean_payload["checkDetails"])
+        clean_details["checkImage"] = "<omitted_base64>"
+        clean_payload["checkDetails"] = clean_details
+    elif "checkImage" in clean_payload:
+        clean_payload["checkImage"] = "<omitted_base64>"
+
+    return {
+        "resort": resort,
+        "check_no": str(check_no)[:80],
+        "resv_name_id": resv_name_id,
+        "check_date": check_date,
+        "check_text": check_text,
+        "tem_imagem": tem_imagem,
+        "payload_json": clean_payload,
+    }

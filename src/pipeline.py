@@ -9,7 +9,12 @@ from typing import Any, Optional
 from src.config import Settings
 from src.db import DatabaseRepository
 from src.ohip_client import OHIPClient
-from src.parsers import parse_folio_postings, parse_profile, parse_reservation
+from src.parsers import (
+    parse_check_details,
+    parse_folio_postings,
+    parse_profile,
+    parse_reservation,
+)
 
 logger = logging.getLogger("carmel_etl.pipeline")
 
@@ -299,6 +304,33 @@ class CarmelETLPipeline:
             touch_heartbeat(self.settings)
 
         prof_saved = self.repo.upsert_staging_profiles(profiles_parsed)
+
+        # 5. Busca detalhes das comandas/checks do Simphony POS gravados no OPERA (deduplicado por check_no)
+        if self.settings.ohip_fetch_check_details:
+            pending_checks = self.repo.get_pending_checks_for_resort(resort_code, limit=300)
+            if pending_checks:
+                checks_parsed: list[dict[str, Any]] = []
+
+                async def _fetch_check(chk_no: str, r_id: int) -> None:
+                    chk_json = await ohip.get_check_details(resort_code, chk_no)
+                    if chk_json:
+                        checks_parsed.append(
+                            parse_check_details(resort_code, chk_no, r_id, chk_json)
+                        )
+
+                for idx in range(0, len(pending_checks), batch_size):
+                    sub_chks = pending_checks[idx : idx + batch_size]
+                    await asyncio.gather(*(_fetch_check(c_no, r_id) for c_no, r_id in sub_chks))
+                    touch_heartbeat(self.settings)
+
+                if checks_parsed:
+                    chk_saved = self.repo.upsert_staging_check_details(checks_parsed)
+                    logger.info(
+                        "[%s] %d detalhe(s) de check do Simphony salvos em stg_ohip_check_details.",
+                        resort_code,
+                        chk_saved,
+                    )
+
         return resv_saved, prof_saved, trx_saved
 
     # -------------------------------------------------------------------------

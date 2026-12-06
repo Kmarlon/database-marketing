@@ -246,6 +246,73 @@ class DatabaseRepository:
                 )
                 return {int(row["resv_name_id"]) for row in cur.fetchall()}
 
+    def get_pending_checks_for_resort(self, resort: str, limit: int = 300) -> list[tuple[str, int]]:
+        """
+        Retorna pares (check_no, resv_name_id) presentes em stg_ohip_transacoes (Simphony)
+        que ainda não foram consultados em stg_ohip_check_details.
+        """
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT
+                        t.payload_json->>'checkNo' AS check_no,
+                        t.resv_name_id
+                    FROM crm_staging.stg_ohip_transacoes t
+                    LEFT JOIN crm_staging.stg_ohip_check_details c
+                           ON c.resort = t.resort
+                          AND c.check_no = t.payload_json->>'checkNo'
+                    WHERE t.resort = %s
+                      AND t.origem_lancamento = 'FOLIO'
+                      AND NULLIF(TRIM(t.payload_json->>'checkNo'), '') IS NOT NULL
+                      AND c.check_no IS NULL
+                    LIMIT %s;
+                    """,
+                    (resort, limit),
+                )
+                return [
+                    (str(row["check_no"]).strip(), int(row["resv_name_id"]))
+                    for row in cur.fetchall()
+                ]
+
+    def upsert_staging_check_details(self, rows: list[dict[str, Any]]) -> int:
+        if not rows:
+            return 0
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO crm_staging.stg_ohip_check_details (
+                        resort, check_no, resv_name_id, check_date,
+                        check_text, tem_imagem, payload_json, ingested_at
+                    ) VALUES (
+                        %s, %s, %s, %s,
+                        %s, %s, %s, NOW()
+                    )
+                    ON CONFLICT (resort, check_no) DO UPDATE SET
+                        resv_name_id = COALESCE(EXCLUDED.resv_name_id, crm_staging.stg_ohip_check_details.resv_name_id),
+                        check_date   = COALESCE(EXCLUDED.check_date, crm_staging.stg_ohip_check_details.check_date),
+                        check_text   = COALESCE(EXCLUDED.check_text, crm_staging.stg_ohip_check_details.check_text),
+                        tem_imagem   = EXCLUDED.tem_imagem,
+                        payload_json = EXCLUDED.payload_json,
+                        ingested_at  = NOW();
+                    """,
+                    [
+                        (
+                            c["resort"],
+                            c["check_no"],
+                            c["resv_name_id"],
+                            c["check_date"],
+                            c["check_text"],
+                            c["tem_imagem"],
+                            Jsonb(c["payload_json"]) if c.get("payload_json") else None,
+                        )
+                        for c in rows
+                    ],
+                )
+            conn.commit()
+        return len(rows)
+
     def get_recently_synced_profiles(self, profile_ids: list[str], max_age_hours: int = 24) -> set[str]:
         """Retorna profile_ids já sincronizados recentemente em staging para poupar chamadas à API crm/v1."""
         if not profile_ids:

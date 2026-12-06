@@ -110,6 +110,22 @@ CREATE TABLE IF NOT EXISTS crm_staging.stg_ohip_transacoes (
 CREATE INDEX IF NOT EXISTS idx_stg_trx_resv
     ON crm_staging.stg_ohip_transacoes (resort, resv_name_id);
 
+-- Detalhes dos Checks do Simphony POS gravados no OPERA Cloud (GET /csh/v1/hotels/{hotelId}/check/{checkNo})
+CREATE TABLE IF NOT EXISTS crm_staging.stg_ohip_check_details (
+    resort              VARCHAR(20) NOT NULL,
+    check_no            VARCHAR(80) NOT NULL,
+    resv_name_id        BIGINT,
+    check_date          DATE,
+    check_text          TEXT,
+    tem_imagem          BOOLEAN NOT NULL DEFAULT FALSE,
+    payload_json        JSONB,
+    ingested_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (resort, check_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_stg_checks_resv
+    ON crm_staging.stg_ohip_check_details (resort, resv_name_id);
+
 -- ----------------------------------------------------------------------------
 -- 3. Tabelas de Configuração e De-Para (Editáveis via Banco ou YAML)
 -- ----------------------------------------------------------------------------

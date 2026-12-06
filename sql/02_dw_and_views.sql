@@ -226,3 +226,25 @@ SELECT
     experiencias_adicionais_contratadas,
     status_reserva
 FROM crm_opera.vw_crm_hospede_360;
+
+-- Preferências Alimentares e Bebidas — Comandas/Checks do Simphony vinculadas ao Hóspede
+CREATE OR REPLACE VIEW crm_opera.vw_consumo_simphony_checks AS
+SELECT
+    c.resort                                     AS unidade_resort,
+    COALESCE(d.nome_completo, '')                AS nome_completo,
+    COALESCE(d.cpf_formatado, f.cpf_normalizado) AS cpf,
+    d.email,
+    f.numero_reserva,
+    f.data_checkin,
+    f.data_checkout,
+    c.check_no,
+    c.check_date,
+    c.check_text,
+    c.tem_imagem,
+    c.ingested_at
+FROM crm_staging.stg_ohip_check_details c
+LEFT JOIN crm_opera.fato_reserva_consumo f
+    ON f.resort = c.resort
+   AND f.resv_name_id = c.resv_name_id
+LEFT JOIN crm_opera.dim_hospede_cpf d
+    ON d.cpf_normalizado = f.cpf_normalizado;

@@ -59,6 +59,7 @@ class Settings(BaseSettings):
         default=True, alias="OHIP_FETCH_RESERVATION_DETAIL"
     )
     ohip_fetch_folios: bool = Field(default=True, alias="OHIP_FETCH_FOLIOS")
+    ohip_fetch_check_details: bool = Field(default=True, alias="OHIP_FETCH_CHECK_DETAILS")
     excluded_room_types: str = Field(default="PM", alias="EXCLUDED_ROOM_TYPES")
 
     @property

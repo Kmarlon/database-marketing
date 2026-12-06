@@ -46,7 +46,14 @@ resorts:
 # Categorias aceitas:
 #   - SPA | RESTAURANTE | ESCOLA_KITE | EXP_GASTRONOMICA | EXP_ADICIONAL
 mapeamentos_consumo:
-  # --- SPA (Spa Carmel by Caudalie / Massagens / Terapias) ---
+  # --- SPA (Spa Carmel by Caudalie / Ofurô / Massagens / Terapias) ---
+  - resort_code: "*"
+    tipo_regra: "REVENUE_GROUP"
+    valor_regra: "RESPA"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Spa Carmel"
+
   - resort_code: "*"
     tipo_regra: "REVENUE_GROUP"
     valor_regra: "SPA"
@@ -55,8 +62,36 @@ mapeamentos_consumo:
     nome_experiencia: "Spa Carmel"
 
   - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "5009"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Ofurô / Spa"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "5012"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Spa Carmel"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "5081"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Spa Carmel"
+
+  - resort_code: "*"
     tipo_regra: "KEYWORD_DESC"
-    valor_regra: "SPA "
+    valor_regra: "OFURO"
+    categoria_crm: "SPA"
+    marcar_exp_adicional: false
+    nome_experiencia: "Ofurô / Spa"
+
+  - resort_code: "*"
+    tipo_regra: "KEYWORD_DESC"
+    valor_regra: "SPA"
     categoria_crm: "SPA"
     marcar_exp_adicional: false
     nome_experiencia: "Spa Carmel"
@@ -75,13 +110,90 @@ mapeamentos_consumo:
     marcar_exp_adicional: false
     nome_experiencia: "Massagem / Spa"
 
-  # --- RESTAURANTE (A&B / Consumo interno de restaurante e bar) ---
+  # --- RESTAURANTE & A&B (Simphony POS: Restaurante, Bar da Praia, Bar da Piscina, Frigobar) ---
+  - resort_code: "*"
+    tipo_regra: "REVENUE_GROUP"
+    valor_regra: "REA&B"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante / A&B"
+
   - resort_code: "*"
     tipo_regra: "REVENUE_GROUP"
     valor_regra: "FB"
     categoria_crm: "RESTAURANTE"
     marcar_exp_adicional: false
-    nome_experiencia: "Restaurante"
+    nome_experiencia: "Restaurante / A&B"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2004"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante Alimentos"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2005"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante Bebidas Não Alcoólicas"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2006"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante Bebidas Alcoólicas"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2007"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Restaurante Vinhos"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2028"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Bar da Praia Alimentos"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2029"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Bar da Praia Bebidas Não Alcoólicas"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2030"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Bar da Praia Bebidas Alcoólicas"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2031"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Bar da Praia Vinhos"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2040"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Bar da Piscina Alimentos"
+
+  - resort_code: "*"
+    tipo_regra: "TRX_CODE"
+    valor_regra: "2041"
+    categoria_crm: "RESTAURANTE"
+    marcar_exp_adicional: false
+    nome_experiencia: "Bar da Piscina Bebidas Não Alcoólicas"
 
   - resort_code: "*"
     tipo_regra: "KEYWORD_DESC"

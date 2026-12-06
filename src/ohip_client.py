@@ -40,6 +40,7 @@ class OHIPClient:
         self._client: Optional[httpx.AsyncClient] = None
         self._folio_working_instructions: Optional[list[str]] = None
         self._folio_history_enabled: Optional[bool] = None
+        self._check_details_enabled: Optional[bool] = None
 
     async def __aenter__(self) -> "OHIPClient":
         timeout = httpx.Timeout(self.settings.ohip_request_timeout_sec, connect=15.0)
@@ -520,3 +521,34 @@ class OHIPClient:
                 main_payload["_targetedWindows"] = extra_windows
 
         return main_payload
+
+    async def get_check_details(
+        self, hotel_id: str, check_no: str
+    ) -> Optional[dict[str, Any]]:
+        """
+        Consulta o detalhe da comanda/check do Simphony POS gravado no OPERA Cloud:
+        GET /csh/v1/hotels/{hotelId}/check/{checkNo}
+        """
+        if self._check_details_enabled is False:
+            return None
+
+        path = f"/csh/v1/hotels/{hotel_id}/check/{check_no}"
+        try:
+            resp = await self.request(
+                "GET",
+                path,
+                hotel_id=hotel_id,
+                allow_404=True,
+            )
+            self._check_details_enabled = True
+            if resp.status_code in (204, 404) or not resp.content:
+                return None
+            return resp.json()
+        except OHIPClientError as exc:
+            if "HTTP 403" in str(exc) or "HTTP 405" in str(exc):
+                logger.warning(
+                    "Endpoint GET /csh/v1/hotels/{hotelId}/check/{checkNo} indisponível (%s); desabilitando nesta execução.",
+                    exc,
+                )
+                self._check_details_enabled = False
+            return None
