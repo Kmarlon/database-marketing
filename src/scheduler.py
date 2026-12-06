@@ -4,6 +4,7 @@ import asyncio
 import logging
 import signal
 import sys
+from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -73,7 +74,21 @@ async def run_daemon() -> None:
     scheduler.start()
     logger.info("Agendador ativo com expressão CRON '%s' (%s).", settings.etl_cron_schedule, settings.tz)
 
-    if settings.etl_run_on_startup:
+    if settings.etl_backfill_days > 0:
+        end_dt = date.today()
+        start_dt = end_dt - timedelta(days=settings.etl_backfill_days)
+        logger.info(
+            "ETL_BACKFILL_DAYS=%d -> Executando backfill histórico (%s até %s)...",
+            settings.etl_backfill_days,
+            start_dt.isoformat(),
+            end_dt.isoformat(),
+        )
+        try:
+            res = await pipeline.run_backfill(start_date=start_dt, end_date=end_dt)
+            logger.info("Backfill histórico finalizado com sucesso: %s", res)
+        except Exception:
+            logger.exception("Erro na execução do backfill histórico.")
+    elif settings.etl_run_on_startup:
         logger.info("ETL_RUN_ON_STARTUP=true -> Executando carga incremental inicial...")
         await _scheduled_job()
 

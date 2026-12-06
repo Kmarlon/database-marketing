@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     tz: str = Field(default="America/Fortaleza", alias="TZ")
     etl_cron_schedule: str = Field(default="30 2 * * *", alias="ETL_CRON_SCHEDULE")
     etl_run_on_startup: bool = Field(default=False, alias="ETL_RUN_ON_STARTUP")
+    etl_backfill_days: int = Field(default=0, alias="ETL_BACKFILL_DAYS")
     etl_sync_yaml_on_startup: bool = Field(default=True, alias="ETL_SYNC_YAML_ON_STARTUP")
     etl_backfill_chunk_days: int = Field(default=15, alias="ETL_BACKFILL_CHUNK_DAYS")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
