@@ -572,76 +572,137 @@ def parse_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 # Extração de Fólios e Lançamentos (csh/v1)
 # -----------------------------------------------------------------------------
+def _index_trx_codes(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Indexa a tabela auxiliar trxCodesInfo (quando retornada pelo csh/v1) por transactionCode."""
+    index: dict[str, dict[str, str]] = {}
+    raw_codes = payload.get("trxCodesInfo") or payload.get("transactionCodes") or []
+    if isinstance(raw_codes, dict):
+        raw_codes = raw_codes.get("trxCodeInfo") or raw_codes.get("transactionCode") or [raw_codes]
+    if not isinstance(raw_codes, list):
+        return index
+    for item in raw_codes:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("transactionCode") or item.get("code") or "").strip().upper()
+        if not code:
+            continue
+        index[code] = {
+            "description": str(item.get("description") or "").strip(),
+            "group": str(
+                item.get("transactionGroup")
+                or item.get("groupCode")
+                or item.get("revenueGroup")
+                or ""
+            ).strip(),
+            "subgroup": str(item.get("transactionSubGroup") or item.get("subGroupCode") or "").strip(),
+        }
+    return index
+
+
+def _iter_postings_recursive(node: Any) -> list[dict[str, Any]]:
+    """Percorre recursivamente qualquer formato de resposta csh/v1 (reservationFolioWindows, folioWindows, folios)."""
+    found: list[dict[str, Any]] = []
+    if isinstance(node, list):
+        for item in node:
+            found.extend(_iter_postings_recursive(item))
+        return found
+    if not isinstance(node, dict):
+        return found
+
+    if "postings" in node:
+        postings = node["postings"]
+        if isinstance(postings, dict):
+            postings = postings.get("posting") or [postings]
+        if isinstance(postings, list):
+            for p in postings:
+                if isinstance(p, dict):
+                    found.append(p)
+
+    for key in (
+        "reservationFolioWindows",
+        "reservationFolioInformation",
+        "folioWindows",
+        "folios",
+        "folio",
+    ):
+        if key in node and node[key] is not None:
+            found.extend(_iter_postings_recursive(node[key]))
+    return found
+
+
 def parse_folio_postings(
     resort: str, resv_name_id: int, payload: dict[str, Any]
 ) -> list[dict[str, Any]]:
     """Extrai lançamentos financeiros (postings) de todas as janelas de fólio da reserva."""
     results: list[dict[str, Any]] = []
-    folio_info = payload.get("reservationFolioInformation") or payload
-    windows = folio_info.get("folioWindows") or []
-    if isinstance(windows, dict):
-        windows = [windows]
+    trx_index = _index_trx_codes(payload)
+    postings = _iter_postings_recursive(payload)
 
-    for w_idx, win in enumerate(windows):
-        folios = win.get("folios") or [win]
-        for f_idx, folio in enumerate(folios):
-            postings = folio.get("postings") or []
-            if isinstance(postings, dict):
-                postings = postings.get("posting") or [postings]
+    for p_idx, post in enumerate(postings):
+        trx_no = str(
+            post.get("transactionNo")
+            or post.get("postingId")
+            or post.get("uniqueId")
+            or ""
+        ).strip()
+        trx_code = str(post.get("transactionCode") or post.get("trxCode") or "").strip()
+        trx_meta = trx_index.get(trx_code.upper(), {})
 
-            for p_idx, post in enumerate(postings):
-                if not isinstance(post, dict):
-                    continue
+        pkg_code = str(post.get("packageCode") or "").strip()
+        rev_group = str(
+            post.get("revenueGroup")
+            or post.get("transactionGroup")
+            or post.get("trxGroup")
+            or post.get("groupCode")
+            or trx_meta.get("group")
+            or post.get("transactionType")
+            or ""
+        ).strip()
 
-                trx_no = str(
-                    post.get("transactionNo")
-                    or post.get("postingId")
-                    or post.get("uniqueId")
-                    or ""
-                ).strip()
-                trx_code = str(post.get("transactionCode") or post.get("trxCode") or "").strip()
-                pkg_code = str(post.get("packageCode") or "").strip()
-                rev_group = str(
-                    post.get("revenueGroup")
-                    or post.get("trxGroup")
-                    or post.get("groupCode")
-                    or ""
-                ).strip()
-                desc = str(
-                    post.get("description")
-                    or post.get("reference")
-                    or post.get("remark")
-                    or trx_code
-                ).strip()
-                amt = (
-                    _parse_decimal(post.get("postedAmount"))
-                    or _parse_decimal(post.get("amount"))
-                    or _parse_decimal(post.get("debitAmount"))
-                )
-                trx_date = _parse_date(post.get("transactionDate") or post.get("postingDate"))
+        desc_parts = [
+            str(
+                post.get("transactionCodeDescription")
+                or post.get("description")
+                or trx_meta.get("description")
+                or ""
+            ).strip(),
+            str(post.get("postingReference") or post.get("reference") or "").strip(),
+            str(post.get("postingRemark") or post.get("remark") or "").strip(),
+        ]
+        desc = " - ".join(dict.fromkeys(p for p in desc_parts if p)) or trx_code
 
-                if trx_no:
-                    posting_key = f"FOLIO:{trx_no}"
-                else:
-                    fingerprint = hashlib.sha1(
-                        f"{w_idx}:{f_idx}:{p_idx}:{trx_code}:{trx_date}:{amt}:{desc}".encode("utf-8")
-                    ).hexdigest()[:16]
-                    posting_key = f"FOLIO_HASH:{fingerprint}"
+        amt = (
+            _parse_decimal(post.get("postedAmount"))
+            or _parse_decimal(post.get("netAmount"))
+            or _parse_decimal(post.get("grossAmount"))
+            or _parse_decimal(post.get("price"))
+            or _parse_decimal(post.get("amount"))
+            or _parse_decimal(post.get("debitAmount"))
+        )
+        trx_date = _parse_date(post.get("postingDate") or post.get("transactionDate"))
 
-                results.append(
-                    {
-                        "resort": resort,
-                        "resv_name_id": resv_name_id,
-                        "posting_key": posting_key[:120],
-                        "origem_lancamento": "FOLIO",
-                        "trx_code": trx_code[:40] if trx_code else None,
-                        "package_code": pkg_code[:40] if pkg_code else None,
-                        "revenue_group": rev_group[:40] if rev_group else None,
-                        "descricao": desc or None,
-                        "valor_lancamento": amt,
-                        "data_lancamento": trx_date,
-                        "payload_json": post,
-                    }
-                )
+        if trx_no:
+            posting_key = f"FOLIO:{trx_no}"
+        else:
+            fingerprint = hashlib.sha1(
+                f"{p_idx}:{trx_code}:{trx_date}:{amt}:{desc}".encode("utf-8")
+            ).hexdigest()[:16]
+            posting_key = f"FOLIO_HASH:{fingerprint}"
+
+        results.append(
+            {
+                "resort": resort,
+                "resv_name_id": resv_name_id,
+                "posting_key": posting_key[:120],
+                "origem_lancamento": "FOLIO",
+                "trx_code": trx_code[:40] if trx_code else None,
+                "package_code": pkg_code[:40] if pkg_code else None,
+                "revenue_group": rev_group[:40] if rev_group else None,
+                "descricao": desc or None,
+                "valor_lancamento": amt,
+                "data_lancamento": trx_date,
+                "payload_json": post,
+            }
+        )
 
     return results

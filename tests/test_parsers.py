@@ -132,6 +132,42 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(postings[0]["revenue_group"], "SPA")
         self.assertEqual(postings[0]["valor_lancamento"], Decimal("420.00"))
 
+    def test_parse_folio_postings_reservation_folio_windows_and_trx_codes(self) -> None:
+        payload = {
+            "trxCodesInfo": [
+                {
+                    "transactionCode": "2000",
+                    "description": "Restaurante Principal",
+                    "transactionGroup": "FB",
+                }
+            ],
+            "reservationFolioWindows": [
+                {
+                    "folioWindowNo": 1,
+                    "folios": [
+                        {
+                            "postings": [
+                                {
+                                    "transactionNo": 77889,
+                                    "transactionCode": "2000",
+                                    "postingReference": "Mesa 12",
+                                    "postedAmount": {"amount": 185.5},
+                                    "postingDate": "2026-12-05",
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ],
+        }
+        postings = parse_folio_postings("TAIBA", 40092167, payload)
+        self.assertEqual(len(postings), 1)
+        self.assertEqual(postings[0]["posting_key"], "FOLIO:77889")
+        self.assertEqual(postings[0]["trx_code"], "2000")
+        self.assertEqual(postings[0]["revenue_group"], "FB")
+        self.assertEqual(postings[0]["descricao"], "Restaurante Principal - Mesa 12")
+        self.assertEqual(postings[0]["valor_lancamento"], Decimal("185.50"))
+
     def test_is_pseudo_room_detection(self) -> None:
         self.assertTrue(is_pseudo_room({"roomStay": {"roomType": "PM"}}))
         self.assertTrue(is_pseudo_room({"roomStay": {"pseudoRoom": True, "roomType": "STD"}}))

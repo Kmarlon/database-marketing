@@ -401,16 +401,28 @@ class OHIPClient:
     async def get_reservation_folios(
         self, hotel_id: str, resv_name_id: int | str
     ) -> Optional[dict[str, Any]]:
-        """Consulta janelas de fólio e lançamentos (postings) de uma reserva."""
-        resp = await self.request(
-            "GET",
-            f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios",
-            hotel_id=hotel_id,
-            params={
-                "fetchInstructions": ["Postings"],
-            },
-            allow_404=True,
-        )
+        """Consulta janelas de fólio e lançamentos (postings) + tabela de códigos de transação."""
+        path = f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios"
+        try:
+            resp = await self.request(
+                "GET",
+                path,
+                hotel_id=hotel_id,
+                params={
+                    "fetchInstructions": ["Postings", "Transactioncodes"],
+                },
+                allow_404=True,
+            )
+        except OHIPClientError:
+            resp = await self.request(
+                "GET",
+                path,
+                hotel_id=hotel_id,
+                params={
+                    "fetchInstructions": ["Postings"],
+                },
+                allow_404=True,
+            )
         if resp.status_code in (204, 404) or not resp.content:
             return None
         return resp.json()

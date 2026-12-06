@@ -106,15 +106,29 @@ class CarmelETLPipeline:
         existing_ts = self.repo.get_existing_reservation_timestamps(
             resort_code, list(dedup_map.keys())
         )
+        existing_folios = self.repo.get_reservations_with_folios(
+            resort_code, list(dedup_map.keys())
+        )
 
-        # Determina quais reservas realmente mudaram ou ainda não existem em staging
+        # Determina quais reservas mudaram, não existem em staging ou ainda estão sem lançamentos de fólio
         to_enrich: list[tuple[dict[str, Any], dict[str, Any]]] = []
         unchanged_rows: list[dict[str, Any]] = []
 
         for resv_id, (raw, parsed) in dedup_map.items():
             prev_ts = _to_utc(existing_ts.get(resv_id))
             curr_ts = _to_utc(parsed.get("last_modify_ts"))
-            if resv_id in existing_ts and prev_ts and curr_ts and curr_ts <= prev_ts:
+            needs_folio = (
+                self.settings.ohip_fetch_folios
+                and parsed.get("status_reserva") in FOLIO_ELIGIBLE_STATUSES
+                and resv_id not in existing_folios
+            )
+            if (
+                resv_id in existing_ts
+                and prev_ts
+                and curr_ts
+                and curr_ts <= prev_ts
+                and not needs_folio
+            ):
                 unchanged_rows.append(parsed)
             else:
                 to_enrich.append((raw, parsed))

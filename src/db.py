@@ -228,6 +228,24 @@ class DatabaseRepository:
                 )
                 return {int(row["resv_name_id"]): row["last_modify_ts"] for row in cur.fetchall()}
 
+    def get_reservations_with_folios(self, resort: str, resv_ids: list[int]) -> set[int]:
+        """Retorna resv_name_id que já possuem ao menos um lançamento FOLIO salvo em staging."""
+        if not resv_ids:
+            return set()
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT resv_name_id
+                    FROM crm_staging.stg_ohip_transacoes
+                    WHERE resort = %s
+                      AND origem_lancamento = 'FOLIO'
+                      AND resv_name_id = ANY(%s);
+                    """,
+                    (resort, resv_ids),
+                )
+                return {int(row["resv_name_id"]) for row in cur.fetchall()}
+
     def get_recently_synced_profiles(self, profile_ids: list[str], max_age_hours: int = 24) -> set[str]:
         """Retorna profile_ids já sincronizados recentemente em staging para poupar chamadas à API crm/v1."""
         if not profile_ids:
