@@ -62,6 +62,7 @@ class CarmelETLPipeline:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.repo = DatabaseRepository(settings)
+        self._last_folio_diagnostic: Optional[dict[str, Any]] = None
 
     async def _process_reservations_batch(
         self,
@@ -190,7 +191,15 @@ class CarmelETLPipeline:
                         all_transactions.extend(postings)
                     elif not logged_empty_folio:
                         logged_empty_folio = True
-                        sample = json.dumps(folio_payload, ensure_ascii=False)[:800]
+                        sample = json.dumps(folio_payload, ensure_ascii=False)[:1500]
+                        if self._last_folio_diagnostic is None:
+                            self._last_folio_diagnostic = {
+                                "resort": resort_code,
+                                "resv_name_id": resv_id,
+                                "status_reserva": final_parsed.get("status_reserva"),
+                                "top_keys": list(folio_payload.keys()) if isinstance(folio_payload, dict) else type(folio_payload).__name__,
+                                "sample": sample,
+                            }
                         logger.info(
                             "[%s] Diagnóstico: fólio sem postings extraídos (resv=%s, status=%s). Amostra: %s",
                             resort_code,
@@ -276,6 +285,7 @@ class CarmelETLPipeline:
 
         resort_codes = [r["resort_code"] for r in resorts]
         run_id = self.repo.start_run_log("INCREMENTAL", resort_codes)
+        self._last_folio_diagnostic = None
         today = date.today()
 
         total_resv = 0
@@ -326,13 +336,16 @@ class CarmelETLPipeline:
                     self.repo.update_watermark(resort_code, "INCREMENTAL")
 
             dw_totals = self.repo.transform_staging_to_dw()
+            run_details: dict[str, Any] = dict(dw_totals)
+            if self._last_folio_diagnostic is not None:
+                run_details["folio_diagnostic"] = self._last_folio_diagnostic
             self.repo.finish_run_log(
                 run_id,
                 status="SUCCESS",
                 reservas_count=total_resv,
                 perfis_count=total_prof,
                 transacoes_count=total_trx,
-                details=dw_totals,
+                details=run_details,
             )
             touch_heartbeat(self.settings)
             return {
