@@ -600,7 +600,7 @@ def _index_trx_codes(payload: dict[str, Any]) -> dict[str, dict[str, str]]:
 
 
 def _iter_postings_recursive(node: Any) -> list[dict[str, Any]]:
-    """Percorre recursivamente qualquer formato de resposta csh/v1 (reservationFolioWindows, folioWindows, folios)."""
+    """Percorre recursivamente qualquer estrutura JSON do csh/v1 em busca de blocos `postings`."""
     found: list[dict[str, Any]] = []
     if isinstance(node, list):
         for item in node:
@@ -609,24 +609,17 @@ def _iter_postings_recursive(node: Any) -> list[dict[str, Any]]:
     if not isinstance(node, dict):
         return found
 
-    if "postings" in node:
-        postings = node["postings"]
-        if isinstance(postings, dict):
-            postings = postings.get("posting") or [postings]
-        if isinstance(postings, list):
-            for p in postings:
-                if isinstance(p, dict):
-                    found.append(p)
-
-    for key in (
-        "reservationFolioWindows",
-        "reservationFolioInformation",
-        "folioWindows",
-        "folios",
-        "folio",
-    ):
-        if key in node and node[key] is not None:
-            found.extend(_iter_postings_recursive(node[key]))
+    for key, val in node.items():
+        if key == "postings" and val is not None:
+            postings = val
+            if isinstance(postings, dict):
+                postings = postings.get("posting") or [postings]
+            if isinstance(postings, list):
+                for p in postings:
+                    if isinstance(p, dict):
+                        found.append(p)
+        elif isinstance(val, (dict, list)) and key not in ("trxCodesInfo", "transactionCodes", "links"):
+            found.extend(_iter_postings_recursive(val))
     return found
 
 

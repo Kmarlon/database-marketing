@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -144,8 +145,10 @@ class CarmelETLPipeline:
         # 2. Enriquecimento concorrente controlado (Detalhes + Pacotes + Fólios)
         enriched_reservations: list[dict[str, Any]] = list(unchanged_rows)
         all_transactions: list[dict[str, Any]] = []
+        logged_empty_folio = False
 
         async def _enrich_one(raw_item: dict[str, Any], base_parsed: dict[str, Any]) -> None:
+            nonlocal logged_empty_folio
             resv_id = base_parsed["resv_name_id"]
             detail_payload = None
             if self.settings.ohip_fetch_reservation_detail:
@@ -180,7 +183,17 @@ class CarmelETLPipeline:
                     folio_payload = await ohip.get_reservation_folios(resort_code, resv_id)
                     if folio_payload:
                         postings = parse_folio_postings(resort_code, resv_id, folio_payload)
-                        all_transactions.extend(postings)
+                        if postings:
+                            all_transactions.extend(postings)
+                        elif not logged_empty_folio:
+                            logged_empty_folio = True
+                            sample = json.dumps(folio_payload, ensure_ascii=False)[:800]
+                            logger.info(
+                                "[%s] Diagnóstico: fólio 200 OK mas 0 postings extraídos (resv=%s). Amostra: %s",
+                                resort_code,
+                                resv_id,
+                                sample,
+                            )
                 except Exception as exc:
                     logger.warning(
                         "[%s] Falha ao buscar fólio da reserva %s (seguindo sem lançamentos): %s",
