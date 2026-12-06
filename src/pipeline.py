@@ -187,17 +187,23 @@ class CarmelETLPipeline:
                         if folio_payload
                         else []
                     )
+                    history_payload = None
+                    if not postings and final_parsed.get("status_reserva") == "CHECKED OUT":
+                        history_payload = await ohip.get_folio_history(resort_code, resv_id)
+                        if history_payload:
+                            postings = parse_folio_postings(resort_code, resv_id, history_payload)
                     if postings:
                         all_transactions.extend(postings)
                     elif not logged_empty_folio:
                         logged_empty_folio = True
-                        sample = json.dumps(folio_payload, ensure_ascii=False)[:1500]
+                        diag_obj = history_payload or folio_payload
+                        sample = json.dumps(diag_obj, ensure_ascii=False)[:1500]
                         if self._last_folio_diagnostic is None:
                             self._last_folio_diagnostic = {
                                 "resort": resort_code,
                                 "resv_name_id": resv_id,
                                 "status_reserva": final_parsed.get("status_reserva"),
-                                "top_keys": list(folio_payload.keys()) if isinstance(folio_payload, dict) else type(folio_payload).__name__,
+                                "top_keys": list(diag_obj.keys()) if isinstance(diag_obj, dict) else type(diag_obj).__name__,
                                 "sample": sample,
                             }
                         logger.info(
