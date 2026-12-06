@@ -416,7 +416,7 @@ itens_extraidos AS (
         REGEXP_REPLACE(
             REGEXP_REPLACE(
                 BTRIM(m[2], E' \t'),
-                '[[:space:]]+@[[:space:]]+[0-9]+[.,][0-9]{2}$',
+                '[[:space:]]*@([[:space:]]*[0-9]+[.,][0-9]{2})?[[:space:]]*$',
                 ''
             ),
             '[[:space:]]+',

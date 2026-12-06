@@ -103,7 +103,7 @@ SELECT
     f.teve_exp_adicionais,
     f.experiencias_adicionais_contratadas
 FROM crm_opera.fato_reserva_consumo f
-LEFT JOIN crm_opera.dim_hospede_cpf d
+INNER JOIN crm_opera.dim_hospede_cpf d
     ON d.cpf_normalizado = f.cpf_normalizado;
 
 -- ----------------------------------------------------------------------------
@@ -243,10 +243,10 @@ SELECT
     c.tem_imagem,
     c.ingested_at
 FROM crm_staging.stg_ohip_check_details c
-LEFT JOIN crm_opera.fato_reserva_consumo f
+INNER JOIN crm_opera.fato_reserva_consumo f
     ON f.resort = c.resort
    AND f.resv_name_id = c.resv_name_id
-LEFT JOIN crm_opera.dim_hospede_cpf d
+INNER JOIN crm_opera.dim_hospede_cpf d
     ON d.cpf_normalizado = f.cpf_normalizado;
 
 -- Tabela estruturada de itens (pratos e bebidas) extraídos dos checks do Simphony
@@ -283,7 +283,7 @@ SELECT
     COALESCE(SUM(i.valor_item), 0)::NUMERIC(14,2) AS valor_total_consumido,
     MAX(i.data_consumo)                           AS ultimo_consumo
 FROM crm_opera.fato_consumo_simphony_itens i
-LEFT JOIN crm_opera.dim_hospede_cpf d
+INNER JOIN crm_opera.dim_hospede_cpf d
     ON d.cpf_normalizado = i.cpf_normalizado
 GROUP BY
     d.nome_completo,
