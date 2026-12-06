@@ -20,6 +20,14 @@ FOLIO_ELIGIBLE_STATUSES = {
 }
 
 
+def _to_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def touch_heartbeat(settings: Settings) -> None:
     try:
         settings.heartbeat_file.parent.mkdir(parents=True, exist_ok=True)
@@ -104,8 +112,8 @@ class CarmelETLPipeline:
         unchanged_rows: list[dict[str, Any]] = []
 
         for resv_id, (raw, parsed) in dedup_map.items():
-            prev_ts = existing_ts.get(resv_id)
-            curr_ts = parsed.get("last_modify_ts")
+            prev_ts = _to_utc(existing_ts.get(resv_id))
+            curr_ts = _to_utc(parsed.get("last_modify_ts"))
             if resv_id in existing_ts and prev_ts and curr_ts and curr_ts <= prev_ts:
                 unchanged_rows.append(parsed)
             else:
