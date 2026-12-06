@@ -38,6 +38,8 @@ class OHIPClient:
         self._token_expires_at: float = 0.0
         self._min_interval_sec = max(0.0, settings.ohip_min_interval_ms / 1000.0)
         self._client: Optional[httpx.AsyncClient] = None
+        self._folio_working_instructions: Optional[list[str]] = None
+        self._folio_history_enabled: Optional[bool] = None
 
     async def __aenter__(self) -> "OHIPClient":
         timeout = httpx.Timeout(self.settings.ohip_request_timeout_sec, connect=15.0)
@@ -406,40 +408,38 @@ class OHIPClient:
         folio_window_no: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:
         path = f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios"
-        base_extra: dict[str, Any] = {}
+        base_extra: dict[str, Any] = {"includeFolioHistory": "true"}
         if folio_window_no is not None:
             base_extra["folioWindowNo"] = folio_window_no
 
-        param_attempts = [
-            {
-                **base_extra,
-                "includeFolioHistory": "true",
-                "fetchInstructions": ["Postings", "Transactioncodes"],
-            },
-            {
-                **base_extra,
-                "fetchInstructions": ["Postings", "Transactioncodes"],
-            },
-            {
-                **base_extra,
-                "fetchInstructions": ["Postings"],
-            },
-        ]
+        if self._folio_working_instructions is not None:
+            instruction_candidates = [self._folio_working_instructions]
+        else:
+            instruction_candidates = [
+                ["Folio", "Postings", "Transactioncodes"],
+                ["Folio", "Postings"],
+                ["Postings", "Windowbalances", "Transactioncodes"],
+                ["Postings", "Transactioncodes"],
+                ["Postings"],
+            ]
+
         resp = None
         last_exc: Optional[Exception] = None
-        for params in param_attempts:
+        for instructions in instruction_candidates:
             try:
                 resp = await self.request(
                     "GET",
                     path,
                     hotel_id=hotel_id,
-                    params=params,
+                    params={**base_extra, "fetchInstructions": instructions},
                     allow_404=True,
                 )
+                self._folio_working_instructions = instructions
                 break
             except OHIPClientError as exc:
                 last_exc = exc
                 continue
+
         if resp is None:
             if last_exc:
                 raise last_exc
@@ -452,58 +452,58 @@ class OHIPClient:
         self, hotel_id: str, resv_name_id: int | str
     ) -> Optional[dict[str, Any]]:
         """Consulta histórico de fólios fechados (reservas Checked Out) em /csh/v1/hotels/{hotelId}/folioHistory."""
+        if self._folio_history_enabled is False:
+            return None
+
         path = f"/csh/v1/hotels/{hotel_id}/folioHistory"
-        param_attempts = [
-            {
-                "reservationId": str(resv_name_id),
-                "checkOut": "true",
-                "fetchInstructions": ["Postings", "Transactioncodes"],
-            },
-            {
-                "reservationId": str(resv_name_id),
-                "checkOut": "true",
-            },
-        ]
-        for params in param_attempts:
-            try:
-                resp = await self.request(
-                    "GET",
-                    path,
-                    hotel_id=hotel_id,
-                    params=params,
-                    allow_404=True,
-                )
-                if resp.status_code in (204, 404) or not resp.content:
-                    return None
-                return resp.json()
-            except OHIPClientError:
-                continue
-        return None
+        try:
+            resp = await self.request(
+                "GET",
+                path,
+                hotel_id=hotel_id,
+                params={
+                    "reservationId": str(resv_name_id),
+                    "checkOut": "true",
+                },
+                allow_404=True,
+            )
+            self._folio_history_enabled = True
+            if resp.status_code in (204, 404) or not resp.content:
+                return None
+            return resp.json()
+        except OHIPClientError as exc:
+            if "HTTP 400" in str(exc) or "HTTP 403" in str(exc):
+                logger.warning("Endpoint /folioHistory indisponível neste tenant OHIP (%s); desabilitando fallback.", exc)
+                self._folio_history_enabled = False
+            return None
 
     async def get_reservation_folios(
         self, hotel_id: str, resv_name_id: int | str
     ) -> Optional[dict[str, Any]]:
         """
         Consulta fólios e lançamentos (postings) de uma reserva:
-          1. Faz a consulta multi-janela.
-          2. Para qualquer janela sinalizada com emptyWindow=false e emptyFolio=true
-             (otimização do OPERA Cloud), consulta a janela individualmente (?folioWindowNo=N).
-          3. Se ainda não houver postings (comum em reservas Checked Out com fólio arquivado),
-             tenta o endpoint /folioHistory.
+          1. Consulta multi-janela com fetchInstructions=['Folio', 'Postings', 'Transactioncodes'].
+          2. Se houver janelas com emptyWindow=false mas sem blocos `postings` no retorno principal,
+             consulta cada janela individualmente (?folioWindowNo=N).
         """
         main_payload = await self._fetch_folio_raw(hotel_id, resv_name_id)
         if not main_payload:
-            return await self.get_folio_history(hotel_id, resv_name_id)
+            return None
 
+        # Verifica rapidamente se o payload principal já trouxe blocos `folios`/`postings`
         folio_info = main_payload.get("reservationFolioInformation") or {}
         windows = folio_info.get("folioWindows") or []
-        extra_windows: list[dict[str, Any]] = []
+        has_inline_postings = any(
+            isinstance(w, dict) and (w.get("folios") or w.get("postings"))
+            for w in (windows if isinstance(windows, list) else [])
+        )
 
-        if isinstance(windows, list):
+        if not has_inline_postings and isinstance(windows, list):
+            extra_windows: list[dict[str, Any]] = []
             for win in windows:
                 if not isinstance(win, dict):
                     continue
-                if win.get("emptyWindow") is False and win.get("emptyFolio") is True:
+                if win.get("emptyWindow") is False:
                     win_no = win.get("folioWindowNo")
                     if win_no is not None:
                         try:
@@ -514,8 +514,7 @@ class OHIPClient:
                                 extra_windows.append(win_payload)
                         except OHIPClientError:
                             continue
-
-        if extra_windows:
-            main_payload["_targetedWindows"] = extra_windows
+            if extra_windows:
+                main_payload["_targetedWindows"] = extra_windows
 
         return main_payload
