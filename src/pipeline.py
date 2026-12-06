@@ -64,12 +64,28 @@ class CarmelETLPipeline:
         if not raw_summaries:
             return 0, 0, 0
 
-        # 1. Pré-parse dos resumos para identificar IDs e se houve modificação desde a última carga
+        # 1. Pré-parse dos resumos para identificar IDs, descartar Posting Master (PM) e detectar deltas
+        excluded_types = self.settings.excluded_room_types_set
         preliminary: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        skipped_pseudo = 0
         for raw in raw_summaries:
-            parsed = parse_reservation(resort_code, raw)
-            if parsed is not None:
-                preliminary.append((raw, parsed))
+            parsed = parse_reservation(
+                resort_code, raw, excluded_room_types=excluded_types
+            )
+            if parsed is None:
+                continue
+            if parsed.get("is_pseudo_room"):
+                skipped_pseudo += 1
+                continue
+            preliminary.append((raw, parsed))
+
+        if skipped_pseudo:
+            logger.info(
+                "[%s] %d reserva(s) Posting Master / pseudo quarto (%s) ignoradas na extração.",
+                resort_code,
+                skipped_pseudo,
+                ",".join(sorted(excluded_types)),
+            )
 
         if not preliminary:
             return 0, 0, 0
@@ -121,7 +137,14 @@ class CarmelETLPipeline:
                         exc,
                     )
 
-            final_parsed = parse_reservation(resort_code, raw_item, detail_payload) or base_parsed
+            final_parsed = (
+                parse_reservation(
+                    resort_code, raw_item, detail_payload, excluded_room_types=excluded_types
+                )
+                or base_parsed
+            )
+            if final_parsed.get("is_pseudo_room"):
+                return
             enriched_reservations.append(final_parsed)
 
             if final_parsed.get("packages"):

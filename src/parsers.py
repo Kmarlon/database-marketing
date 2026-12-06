@@ -123,6 +123,39 @@ def _parse_int(val: Any) -> Optional[int]:
         return None
 
 
+def is_pseudo_room(
+    summary_payload: dict[str, Any],
+    detail_payload: Optional[dict[str, Any]] = None,
+    excluded_room_types: Optional[set[str]] = None,
+) -> bool:
+    """
+    Identifica reservas de pseudo quarto / Posting Master (ex.: roomType='PM' ou pseudoRoom=true),
+    que representam contas internas/eventos/balcão e não devem entrar na análise de CRM.
+    """
+    excluded = excluded_room_types if excluded_room_types is not None else {"PM"}
+    for payload in (detail_payload, summary_payload):
+        if not isinstance(payload, dict):
+            continue
+        room_stay = payload.get("roomStay") or {}
+        if not isinstance(room_stay, dict):
+            continue
+        if room_stay.get("pseudoRoom") is True:
+            return True
+        candidates = [room_stay.get("roomType"), room_stay.get("roomTypeCharged")]
+        room_rates = room_stay.get("roomRates") or []
+        if isinstance(room_rates, dict):
+            room_rates = room_rates.get("roomRate") or []
+        for rate in room_rates if isinstance(room_rates, list) else []:
+            if not isinstance(rate, dict):
+                continue
+            if rate.get("pseudoRoom") is True:
+                return True
+            candidates.extend([rate.get("roomType"), rate.get("roomTypeCharged")])
+        if any(str(c).strip().upper() in excluded for c in candidates if c):
+            return True
+    return False
+
+
 # -----------------------------------------------------------------------------
 # Extração de Reserva (rsv/v1 summary + detail)
 # -----------------------------------------------------------------------------
@@ -130,6 +163,7 @@ def parse_reservation(
     resort: str,
     summary_payload: dict[str, Any],
     detail_payload: Optional[dict[str, Any]] = None,
+    excluded_room_types: Optional[set[str]] = None,
 ) -> Optional[dict[str, Any]]:
     """Extrai campos estruturados da reserva e pacotes contratados a partir do payload OHIP."""
     src = detail_payload or summary_payload
@@ -343,6 +377,7 @@ def parse_reservation(
         "canal_compra": canal_compra,
         "qtd_adultos": qtd_adultos,
         "qtd_criancas": qtd_criancas,
+        "is_pseudo_room": is_pseudo_room(summary_payload, detail_payload, excluded_room_types),
         "last_modify_ts": last_modify_ts,
         "payload_resumo": summary_payload,
         "payload_detalhe": detail_payload,

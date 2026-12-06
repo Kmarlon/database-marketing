@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 
 from src.parsers import (
+    is_pseudo_room,
     normalize_cpf,
     parse_folio_postings,
     parse_profile,
@@ -130,6 +131,12 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(postings[0]["trx_code"], "4100")
         self.assertEqual(postings[0]["revenue_group"], "SPA")
         self.assertEqual(postings[0]["valor_lancamento"], Decimal("420.00"))
+
+    def test_is_pseudo_room_detection(self) -> None:
+        self.assertTrue(is_pseudo_room({"roomStay": {"roomType": "PM"}}))
+        self.assertTrue(is_pseudo_room({"roomStay": {"pseudoRoom": True, "roomType": "STD"}}))
+        self.assertTrue(is_pseudo_room({"roomStay": {"roomRates": [{"roomTypeCharged": "pm"}]}}))
+        self.assertFalse(is_pseudo_room({"roomStay": {"roomType": "LUXO", "pseudoRoom": False}}))
 
 
 if __name__ == "__main__":

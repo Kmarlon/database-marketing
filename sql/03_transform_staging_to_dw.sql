@@ -7,6 +7,24 @@
 BEGIN;
 
 -- ----------------------------------------------------------------------------
+-- PASSO 0: Marcar e expurgar reservas Posting Master (PM / pseudoRoom) já gravadas
+-- ----------------------------------------------------------------------------
+UPDATE crm_staging.stg_ohip_reservas r
+SET is_pseudo_room = TRUE
+WHERE COALESCE(r.is_pseudo_room, FALSE) = FALSE
+  AND (
+       COALESCE(r.payload_detalhe->'roomStay'->>'pseudoRoom', r.payload_resumo->'roomStay'->>'pseudoRoom') = 'true'
+    OR UPPER(COALESCE(r.payload_detalhe->'roomStay'->>'roomType', r.payload_resumo->'roomStay'->>'roomType', '')) = 'PM'
+    OR UPPER(COALESCE(r.payload_detalhe->'roomStay'->>'roomTypeCharged', r.payload_resumo->'roomStay'->>'roomTypeCharged', '')) = 'PM'
+  );
+
+DELETE FROM crm_opera.fato_reserva_consumo f
+USING crm_staging.stg_ohip_reservas r
+WHERE f.resort = r.resort
+  AND f.resv_name_id = r.resv_name_id
+  AND r.is_pseudo_room = TRUE;
+
+-- ----------------------------------------------------------------------------
 -- PASSO 1: Classificar lançamentos de consumo por reserva usando cfg_mapeamento_consumo
 -- ----------------------------------------------------------------------------
 CREATE TEMP TABLE tmp_consumo_reserva ON COMMIT DROP AS
@@ -130,6 +148,7 @@ LEFT JOIN crm_staging.stg_ohip_perfis p
 LEFT JOIN tmp_consumo_reserva c
     ON c.resort = r.resort
    AND c.resv_name_id = r.resv_name_id
+WHERE COALESCE(r.is_pseudo_room, FALSE) = FALSE
 ON CONFLICT (resort, resv_name_id) DO UPDATE SET
     numero_reserva                      = EXCLUDED.numero_reserva,
     cpf_normalizado                     = EXCLUDED.cpf_normalizado,

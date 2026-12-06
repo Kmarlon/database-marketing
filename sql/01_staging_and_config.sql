@@ -51,11 +51,15 @@ CREATE TABLE IF NOT EXISTS crm_staging.stg_ohip_reservas (
     qtd_adultos         INTEGER,
     qtd_criancas        INTEGER,
     last_modify_ts      TIMESTAMPTZ,
+    is_pseudo_room      BOOLEAN NOT NULL DEFAULT FALSE,
     payload_resumo      JSONB,
     payload_detalhe     JSONB,
     ingested_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (resort, resv_name_id)
 );
+
+ALTER TABLE crm_staging.stg_ohip_reservas
+    ADD COLUMN IF NOT EXISTS is_pseudo_room BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_stg_resv_profile
     ON crm_staging.stg_ohip_reservas (primary_profile_id);
