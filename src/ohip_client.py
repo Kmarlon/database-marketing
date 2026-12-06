@@ -401,28 +401,40 @@ class OHIPClient:
     async def get_reservation_folios(
         self, hotel_id: str, resv_name_id: int | str
     ) -> Optional[dict[str, Any]]:
-        """Consulta janelas de fólio e lançamentos (postings) + tabela de códigos de transação."""
+        """Consulta janelas de fólio (inclusive histórico de reservas CheckedOut) + códigos de transação."""
         path = f"/csh/v1/hotels/{hotel_id}/reservations/{resv_name_id}/folios"
-        try:
-            resp = await self.request(
-                "GET",
-                path,
-                hotel_id=hotel_id,
-                params={
-                    "fetchInstructions": ["Postings", "Transactioncodes"],
-                },
-                allow_404=True,
-            )
-        except OHIPClientError:
-            resp = await self.request(
-                "GET",
-                path,
-                hotel_id=hotel_id,
-                params={
-                    "fetchInstructions": ["Postings"],
-                },
-                allow_404=True,
-            )
+        param_attempts = [
+            {
+                "includeFolioHistory": "true",
+                "fetchInstructions": ["Postings", "Transactioncodes"],
+            },
+            {
+                "includeFolioHistory": "true",
+                "fetchInstructions": ["Postings"],
+            },
+            {
+                "fetchInstructions": ["Postings"],
+            },
+        ]
+        resp = None
+        last_exc: Optional[Exception] = None
+        for params in param_attempts:
+            try:
+                resp = await self.request(
+                    "GET",
+                    path,
+                    hotel_id=hotel_id,
+                    params=params,
+                    allow_404=True,
+                )
+                break
+            except OHIPClientError as exc:
+                last_exc = exc
+                continue
+        if resp is None:
+            if last_exc:
+                raise last_exc
+            return None
         if resp.status_code in (204, 404) or not resp.content:
             return None
         return resp.json()

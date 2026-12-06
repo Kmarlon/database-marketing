@@ -181,19 +181,23 @@ class CarmelETLPipeline:
             ):
                 try:
                     folio_payload = await ohip.get_reservation_folios(resort_code, resv_id)
-                    if folio_payload:
-                        postings = parse_folio_postings(resort_code, resv_id, folio_payload)
-                        if postings:
-                            all_transactions.extend(postings)
-                        elif not logged_empty_folio:
-                            logged_empty_folio = True
-                            sample = json.dumps(folio_payload, ensure_ascii=False)[:800]
-                            logger.info(
-                                "[%s] Diagnóstico: fólio 200 OK mas 0 postings extraídos (resv=%s). Amostra: %s",
-                                resort_code,
-                                resv_id,
-                                sample,
-                            )
+                    postings = (
+                        parse_folio_postings(resort_code, resv_id, folio_payload)
+                        if folio_payload
+                        else []
+                    )
+                    if postings:
+                        all_transactions.extend(postings)
+                    elif not logged_empty_folio:
+                        logged_empty_folio = True
+                        sample = json.dumps(folio_payload, ensure_ascii=False)[:800]
+                        logger.info(
+                            "[%s] Diagnóstico: fólio sem postings extraídos (resv=%s, status=%s). Amostra: %s",
+                            resort_code,
+                            resv_id,
+                            final_parsed.get("status_reserva"),
+                            sample,
+                        )
                 except Exception as exc:
                     logger.warning(
                         "[%s] Falha ao buscar fólio da reserva %s (seguindo sem lançamentos): %s",
