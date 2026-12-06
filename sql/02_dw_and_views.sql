@@ -248,3 +248,47 @@ LEFT JOIN crm_opera.fato_reserva_consumo f
    AND f.resv_name_id = c.resv_name_id
 LEFT JOIN crm_opera.dim_hospede_cpf d
     ON d.cpf_normalizado = f.cpf_normalizado;
+
+-- Tabela estruturada de itens (pratos e bebidas) extraídos dos checks do Simphony
+CREATE TABLE IF NOT EXISTS crm_opera.fato_consumo_simphony_itens (
+    resort              VARCHAR(20) NOT NULL,
+    check_no            VARCHAR(80) NOT NULL,
+    linha_no            INTEGER NOT NULL,
+    resv_name_id        BIGINT,
+    cpf_normalizado     VARCHAR(14),
+    data_consumo        DATE,
+    quantidade          INTEGER NOT NULL DEFAULT 1,
+    item_nome           TEXT NOT NULL,
+    valor_item          NUMERIC(14, 2),
+    atualizado_em       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (resort, check_no, linha_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fato_simphony_cpf
+    ON crm_opera.fato_consumo_simphony_itens (cpf_normalizado);
+
+CREATE INDEX IF NOT EXISTS idx_fato_simphony_item
+    ON crm_opera.fato_consumo_simphony_itens (item_nome);
+
+-- View de Preferências Alimentares e de Bebidas por Hóspede (CPF)
+CREATE OR REPLACE VIEW crm_opera.vw_preferencias_ab_hospede AS
+SELECT
+    COALESCE(d.nome_completo, '')                 AS nome_completo,
+    COALESCE(d.cpf_formatado, i.cpf_normalizado)  AS cpf,
+    d.email,
+    i.resort                                      AS unidade_resort,
+    i.item_nome,
+    SUM(i.quantidade)::INTEGER                    AS qtd_total_consumida,
+    COUNT(DISTINCT i.check_no)::INTEGER           AS qtd_comandas,
+    COALESCE(SUM(i.valor_item), 0)::NUMERIC(14,2) AS valor_total_consumido,
+    MAX(i.data_consumo)                           AS ultimo_consumo
+FROM crm_opera.fato_consumo_simphony_itens i
+LEFT JOIN crm_opera.dim_hospede_cpf d
+    ON d.cpf_normalizado = i.cpf_normalizado
+GROUP BY
+    d.nome_completo,
+    d.cpf_formatado,
+    i.cpf_normalizado,
+    d.email,
+    i.resort,
+    i.item_nome;

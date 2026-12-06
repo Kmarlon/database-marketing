@@ -5,6 +5,7 @@ from decimal import Decimal
 from src.parsers import (
     is_pseudo_room,
     normalize_cpf,
+    parse_check_details,
     parse_folio_postings,
     parse_profile,
     parse_reservation,
@@ -173,6 +174,24 @@ class TestParsers(unittest.TestCase):
         self.assertTrue(is_pseudo_room({"roomStay": {"pseudoRoom": True, "roomType": "STD"}}))
         self.assertTrue(is_pseudo_room({"roomStay": {"roomRates": [{"roomTypeCharged": "pm"}]}}))
         self.assertFalse(is_pseudo_room({"roomStay": {"roomType": "LUXO", "pseudoRoom": False}}))
+
+    def test_parse_check_details_simphony(self) -> None:
+        payload = {
+            "links": [],
+            "checkDetailsInfo": (
+                " \n1120 Jose Cleiton                      1 \n"
+                "---------------------------------------- \n"
+                "CHK 10020927                   TBL 103/2 \n"
+                "            11/29/2026 7:21              \n"
+                "---------------------------------------- \n"
+                " 1 Agua Sem Gas Lata         12.00       \n"
+                " 1 Gin  Tonica               55.00       \n"
+                " 1 Xicara de Cha              8.00       \n"
+            ),
+        }
+        parsed = parse_check_details("CUMBUCO", "11000332920261201164731", 4001, payload)
+        self.assertEqual(parsed["check_date"], date(2026, 11, 29))
+        self.assertIn("Gin  Tonica", parsed["check_text"] or "")
 
 
 if __name__ == "__main__":

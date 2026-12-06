@@ -342,4 +342,99 @@ ON CONFLICT (cpf_normalizado) DO UPDATE SET
     resorts_hospedados           = EXCLUDED.resorts_hospedados,
     atualizado_em                = NOW();
 
+-- ----------------------------------------------------------------------------
+-- PASSO 4: Backfill de check_text a partir de payload_json->>'checkDetailsInfo'
+--          e extração estruturada dos itens (pratos/bebidas) do Simphony
+-- ----------------------------------------------------------------------------
+UPDATE crm_staging.stg_ohip_check_details
+SET check_text = NULLIF(TRIM(payload_json->>'checkDetailsInfo'), '')
+WHERE check_text IS NULL
+  AND NULLIF(TRIM(payload_json->>'checkDetailsInfo'), '') IS NOT NULL;
+
+UPDATE crm_staging.stg_ohip_check_details
+SET check_date = TO_DATE(
+    (REGEXP_MATCH(check_text, '([0-9]{2}/[0-9]{2}/[0-9]{4})'))[1],
+    'MM/DD/YYYY'
+)
+WHERE check_date IS NULL
+  AND check_text ~ '[0-9]{2}/[0-9]{2}/[0-9]{4}';
+
+WITH linhas_check AS (
+    SELECT
+        c.resort,
+        c.check_no,
+        c.resv_name_id,
+        f.cpf_normalizado,
+        COALESCE(c.check_date, f.data_checkin) AS data_consumo,
+        u.linha_no,
+        TRIM(u.linha_txt) AS linha_txt
+    FROM crm_staging.stg_ohip_check_details c
+    LEFT JOIN crm_opera.fato_reserva_consumo f
+        ON f.resort = c.resort
+       AND f.resv_name_id = c.resv_name_id
+    CROSS JOIN LATERAL UNNEST(STRING_TO_ARRAY(COALESCE(c.check_text, ''), E'\n'))
+        WITH ORDINALITY AS u(linha_txt, linha_no)
+    WHERE c.check_text IS NOT NULL
+),
+itens_extraidos AS (
+    SELECT
+        resort,
+        check_no,
+        linha_no::INTEGER AS linha_no,
+        resv_name_id,
+        cpf_normalizado,
+        data_consumo,
+        (REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[\.,][0-9]{2})$'))[1]::INTEGER AS quantidade,
+        REGEXP_REPLACE(
+            TRIM((REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[\.,][0-9]{2})$'))[2]),
+            '\s+',
+            ' ',
+            'g'
+        ) AS item_nome,
+        REPLACE(
+            (REGEXP_MATCH(linha_txt, '^([0-9]+)\s+(.+?)\s+(?:R\$)?(-?[0-9]+[\.,][0-9]{2})$'))[3],
+            ',',
+            '.'
+        )::NUMERIC(14, 2) AS valor_item
+    FROM linhas_check
+    WHERE linha_txt ~ '^[0-9]+\s+.+?\s+(?:R\$)?-?[0-9]+[\.,][0-9]{2}$'
+)
+INSERT INTO crm_opera.fato_consumo_simphony_itens (
+    resort,
+    check_no,
+    linha_no,
+    resv_name_id,
+    cpf_normalizado,
+    data_consumo,
+    quantidade,
+    item_nome,
+    valor_item,
+    atualizado_em
+)
+SELECT
+    resort,
+    check_no,
+    linha_no,
+    resv_name_id,
+    cpf_normalizado,
+    data_consumo,
+    quantidade,
+    item_nome,
+    valor_item,
+    NOW()
+FROM itens_extraidos
+WHERE UPPER(item_nome) NOT IN (
+    'SUBTOTAL', 'TOTAL', 'PAYMENT', 'PAGAMENTO', 'TAX', 'TAXA',
+    'SERVICO', 'SERVICE', 'SERVICE CHARGE', 'TAXA DE SERVICO',
+    'ROOM CHARGE', 'CHANGE', 'TROCO', 'DISCOUNT', 'DESCONTO'
+)
+ON CONFLICT (resort, check_no, linha_no) DO UPDATE SET
+    resv_name_id    = COALESCE(EXCLUDED.resv_name_id, crm_opera.fato_consumo_simphony_itens.resv_name_id),
+    cpf_normalizado = COALESCE(EXCLUDED.cpf_normalizado, crm_opera.fato_consumo_simphony_itens.cpf_normalizado),
+    data_consumo    = COALESCE(EXCLUDED.data_consumo, crm_opera.fato_consumo_simphony_itens.data_consumo),
+    quantidade      = EXCLUDED.quantidade,
+    item_nome       = EXCLUDED.item_nome,
+    valor_item      = EXCLUDED.valor_item,
+    atualizado_em   = NOW();
+
 COMMIT;

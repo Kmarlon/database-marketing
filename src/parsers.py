@@ -711,6 +711,9 @@ def parse_folio_postings(
 # -----------------------------------------------------------------------------
 # Extração de Detalhes de Check / Comanda do Simphony (csh/v1/check/{checkNo})
 # -----------------------------------------------------------------------------
+_SIMPHONY_DATE_RE = re.compile(r"\b(\d{2})/(\d{2})/(\d{4})\b")
+
+
 def parse_check_details(
     resort: str,
     check_no: str,
@@ -718,22 +721,36 @@ def parse_check_details(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """
-    Extrai o texto detalhado da comanda do Simphony (`checkText`) gravado no OPERA.
+    Extrai o texto detalhado da comanda do Simphony (`checkDetailsInfo` / `checkText`) gravado no OPERA.
     Remove eventual `checkImage` base64 do payload_json para não inflar o PostgreSQL.
     """
+    raw_info = payload.get("checkDetailsInfo")
     details = payload.get("checkDetails") or payload.get("guestCheckDetails") or payload
     if isinstance(details, list) and details:
         details = details[0]
     if not isinstance(details, dict):
         details = {}
 
-    check_text = str(
-        details.get("checkText")
-        or details.get("text")
-        or details.get("receiptText")
-        or ""
-    ).strip() or None
+    if isinstance(raw_info, str) and raw_info.strip():
+        check_text: Optional[str] = raw_info.strip()
+    else:
+        check_text = str(
+            details.get("checkText")
+            or details.get("text")
+            or details.get("receiptText")
+            or ""
+        ).strip() or None
+
     check_date = _parse_date(details.get("checkDate") or details.get("businessDate"))
+    if check_date is None and check_text:
+        m = _SIMPHONY_DATE_RE.search(check_text)
+        if m:
+            mm, dd, yyyy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            try:
+                check_date = date(yyyy, mm, dd)
+            except ValueError:
+                pass
+
     tem_imagem = bool(details.get("checkImage"))
 
     clean_payload = dict(payload)
