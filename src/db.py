@@ -34,6 +34,7 @@ class DatabaseRepository:
         sql_files = [
             SQL_DIR / "01_staging_and_config.sql",
             SQL_DIR / "02_dw_and_views.sql",
+            SQL_DIR / "04_copilot_tables.sql",
         ]
         with self.connect() as conn:
             with conn.cursor() as cur:
