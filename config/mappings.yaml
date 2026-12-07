@@ -37,6 +37,14 @@ resorts:
     janela_lookback_dias: 3
     janela_lookahead_dias: 365
 
+  - resort_code: "ICARAIZI"
+    nome_exibicao: "Carmel Icaraizinho"
+    destino_exibicao: "Icaraizinho de Amontada - CE"
+    ativo: true
+    usar_async_api: false
+    janela_lookback_dias: 3
+    janela_lookahead_dias: 365
+
 # Regras de De-Para de Consumo (Chamado #16657)
 # Tipos de regra aceitos:
 #   - TRX_CODE: código exato de transação no fólio (ex: "4000", "SPA01")
