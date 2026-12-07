@@ -508,11 +508,24 @@ def parse_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     # Dados demográficos
     raw_gender = str(customer.get("gender") or "").strip().upper()
     sexo = _SEXO_MAP.get(raw_gender, raw_gender.title() if raw_gender else None)
-    data_nascimento = _parse_date(customer.get("birthDate"))
+    raw_birth = _parse_date(customer.get("birthDate"))
+    # O OPERA Cloud retorna '1800-01-01' (com birthDateMasked='XX/XX/XX') quando a role OHIP
+    # não possui permissão de visualização de dados sensíveis (View Sensitive Information on Profile).
+    if raw_birth is not None and raw_birth.year <= 1900:
+        data_nascimento = None
+    else:
+        data_nascimento = raw_birth
+
     estado_civil = customer.get("maritalStatus") or None
+    citizen_country = customer.get("citizenCountry")
+    if isinstance(citizen_country, dict):
+        citizen_country_val = citizen_country.get("value") or citizen_country.get("code")
+    else:
+        citizen_country_val = citizen_country
     nacionalidade = (
         customer.get("nationality")
         or customer.get("citizenCountryName")
+        or citizen_country_val
         or None
     )
 
