@@ -193,6 +193,57 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(parsed["check_date"], date(2026, 11, 29))
         self.assertIn("Gin  Tonica", parsed["check_text"] or "")
 
+    def test_parse_reservation_travel_agent_valor_e_criancas(self) -> None:
+        summary = {
+            "reservationIdList": [
+                {"type": "Reservation", "id": "555001"},
+                {"type": "Confirmation", "id": "CNF555"},
+            ],
+            "reservationStatus": "Reserved",
+            "sourceOfSale": {"sourceCode": "CHARME"},
+            "attachedProfiles": [
+                {"reservationProfileType": "Guest", "name": "Joao Silva"},
+                {"reservationProfileType": "TravelAgent", "name": "Reserva Direta - Central"},
+            ],
+            "roomStay": {
+                "arrivalDate": "2026-12-10",
+                "departureDate": "2026-12-13",
+                "adultCount": 2,
+                "childCount": 2,
+                "rateAmount": {"amount": 1200.0},
+            },
+        }
+        parsed = parse_reservation("CHARME", summary)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["canal_compra"], "Reserva Direta - Central")
+        self.assertEqual(parsed["valor_reserva"], Decimal("3600.00"))
+        self.assertEqual(parsed["qtd_adultos"], 2)
+        self.assertEqual(parsed["qtd_criancas"], 2)
+
+        # Sem TravelAgent e com sourceOfSale=CHARME deve cair em 'Direto', nunca no código do hotel
+        summary_direto = {
+            "reservationIdList": [{"type": "Reservation", "id": "555002"}],
+            "reservationStatus": "Reserved",
+            "sourceOfSale": {"sourceCode": "CHARME"},
+            "roomStay": {
+                "arrivalDate": "2026-12-10",
+                "departureDate": "2026-12-12",
+                "roomRates": [
+                    {
+                        "total": {"amountAfterTax": 2450.0},
+                        "guestCounts": {"adults": 2, "children": 1},
+                    }
+                ],
+            },
+        }
+        parsed_direto = parse_reservation("CHARME", summary_direto)
+        assert parsed_direto is not None
+        self.assertEqual(parsed_direto["canal_compra"], "Direto")
+        self.assertEqual(parsed_direto["valor_reserva"], Decimal("2450.00"))
+        self.assertEqual(parsed_direto["qtd_adultos"], 2)
+        self.assertEqual(parsed_direto["qtd_criancas"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

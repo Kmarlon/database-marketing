@@ -91,6 +91,13 @@ async def run_daemon() -> None:
     elif settings.etl_run_on_startup:
         logger.info("ETL_RUN_ON_STARTUP=true -> Executando carga incremental inicial...")
         await _scheduled_job()
+    else:
+        logger.info("Reprocessando camada DW local (crm_staging -> crm_opera) ao iniciar...")
+        try:
+            dw_totals = repo.transform_staging_to_dw()
+            logger.info("Camada DW atualizada no startup: %s", dw_totals)
+        except Exception:
+            logger.exception("Erro ao reprocessar camada DW no startup.")
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()

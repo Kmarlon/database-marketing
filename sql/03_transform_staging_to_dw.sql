@@ -25,6 +25,167 @@ WHERE f.resort = r.resort
   AND r.is_pseudo_room = TRUE;
 
 -- ----------------------------------------------------------------------------
+-- PASSO 0.5: Reprocessar canal_compra (TravelAgent -> Source -> Company -> Group),
+--            valor_reserva e qtd_adultos/qtd_criancas a partir dos payloads JSONB
+--            já salvos em staging (corrige retroativamente todo o histórico sem OHIP)
+-- ----------------------------------------------------------------------------
+WITH base_json AS (
+    SELECT
+        r.resort,
+        r.resv_name_id,
+        COALESCE(
+            r.room_nights,
+            CASE
+                WHEN r.data_checkin IS NOT NULL AND r.data_checkout IS NOT NULL
+                THEN GREATEST(0, (r.data_checkout - r.data_checkin))
+                ELSE 0
+            END
+        ) AS noites,
+        r.payload_resumo,
+        r.payload_detalhe,
+        -- Extrai perfil comercial prioritário de attachedProfiles (TravelAgent > Source > Company > Group)
+        (
+            SELECT NULLIF(TRIM(p->>'name'), '')
+            FROM JSONB_ARRAY_ELEMENTS(
+                CASE
+                    WHEN JSONB_TYPEOF(r.payload_resumo->'attachedProfiles') = 'array'
+                        THEN r.payload_resumo->'attachedProfiles'
+                    WHEN JSONB_TYPEOF(r.payload_resumo->'attachedProfiles'->'attachedProfile') = 'array'
+                        THEN r.payload_resumo->'attachedProfiles'->'attachedProfile'
+                    WHEN JSONB_TYPEOF(r.payload_detalhe->'attachedProfiles') = 'array'
+                        THEN r.payload_detalhe->'attachedProfiles'
+                    WHEN JSONB_TYPEOF(r.payload_detalhe->'attachedProfiles'->'attachedProfile') = 'array'
+                        THEN r.payload_detalhe->'attachedProfiles'->'attachedProfile'
+                    ELSE '[]'::JSONB
+                END
+            ) AS p
+            WHERE UPPER(COALESCE(p->>'reservationProfileType', '')) IN ('TRAVELAGENT', 'SOURCE', 'COMPANY', 'GROUP')
+              AND NULLIF(TRIM(p->>'name'), '') IS NOT NULL
+            ORDER BY CASE UPPER(COALESCE(p->>'reservationProfileType', ''))
+                WHEN 'TRAVELAGENT' THEN 1
+                WHEN 'SOURCE'      THEN 2
+                WHEN 'COMPANY'     THEN 3
+                WHEN 'GROUP'       THEN 4
+                ELSE 9
+            END
+            LIMIT 1
+        ) AS perfil_comercial,
+        -- Fallback: reservationProfiles no payload de detalhe
+        (
+            SELECT NULLIF(TRIM(COALESCE(p->>'name', p->'profile'->'company'->>'companyName')), '')
+            FROM JSONB_ARRAY_ELEMENTS(
+                CASE
+                    WHEN JSONB_TYPEOF(r.payload_detalhe->'reservationProfiles'->'reservationProfile') = 'array'
+                        THEN r.payload_detalhe->'reservationProfiles'->'reservationProfile'
+                    ELSE '[]'::JSONB
+                END
+            ) AS p
+            WHERE UPPER(COALESCE(p->>'reservationProfileType', '')) IN ('TRAVELAGENT', 'SOURCE', 'COMPANY', 'GROUP')
+              AND NULLIF(TRIM(COALESCE(p->>'name', p->'profile'->'company'->>'companyName')), '') IS NOT NULL
+            ORDER BY CASE UPPER(COALESCE(p->>'reservationProfileType', ''))
+                WHEN 'TRAVELAGENT' THEN 1
+                WHEN 'SOURCE'      THEN 2
+                WHEN 'COMPANY'     THEN 3
+                WHEN 'GROUP'       THEN 4
+                ELSE 9
+            END
+            LIMIT 1
+        ) AS perfil_detalhe,
+        -- Soma roomRates[].total (amount / amountAfterTax / amountBeforeTax)
+        (
+            SELECT NULLIF(SUM(
+                COALESCE(
+                    NULLIF((rr->'total'->>'amount')::NUMERIC, 0),
+                    NULLIF((rr->'total'->>'amountAfterTax')::NUMERIC, 0),
+                    NULLIF((rr->'total'->>'amountBeforeTax')::NUMERIC, 0),
+                    0
+                )
+            ), 0)
+            FROM JSONB_ARRAY_ELEMENTS(
+                CASE
+                    WHEN JSONB_TYPEOF(COALESCE(r.payload_detalhe, r.payload_resumo)->'roomStay'->'roomRates') = 'array'
+                        THEN COALESCE(r.payload_detalhe, r.payload_resumo)->'roomStay'->'roomRates'
+                    ELSE '[]'::JSONB
+                END
+            ) AS rr
+        ) AS soma_room_rates
+    FROM crm_staging.stg_ohip_reservas r
+    WHERE COALESCE(r.is_pseudo_room, FALSE) = FALSE
+      AND (r.payload_resumo IS NOT NULL OR r.payload_detalhe IS NOT NULL)
+),
+campos_corrigidos AS (
+    SELECT
+        b.resort,
+        b.resv_name_id,
+        LEFT(
+            COALESCE(
+                b.perfil_comercial,
+                b.perfil_detalhe,
+                NULLIF(TRIM(COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'sourceCodeDescription'), ''),
+                NULLIF(TRIM(COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'sourceCode'), ''),
+                NULLIF(TRIM(COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'bookingChannelCode'), ''),
+                NULLIF(TRIM(COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'marketDescription'), ''),
+                NULLIF(TRIM(COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'marketCode'), ''),
+                'Direto'
+            ),
+            80
+        ) AS novo_canal,
+        ROUND(
+            COALESCE(
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'totalAmount'->>'amount')::NUMERIC, 0),
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'totalAmount'->>'amountAfterTax')::NUMERIC, 0),
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'totalAmount'->>'amountBeforeTax')::NUMERIC, 0),
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'total'->>'amount')::NUMERIC, 0),
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'total'->>'amountAfterTax')::NUMERIC, 0),
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'total'->>'amountBeforeTax')::NUMERIC, 0),
+                NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'revenuesAndBalances'->'totalRevenue'->>'amount')::NUMERIC, 0),
+                NULLIF((b.payload_resumo->'roomStay'->'totalAmount'->>'amount')::NUMERIC, 0),
+                NULLIF((b.payload_resumo->'revenuesAndBalances'->'totalRevenue'->>'amount')::NUMERIC, 0),
+                b.soma_room_rates,
+                CASE
+                    WHEN b.noites > 0
+                     AND COALESCE(
+                         NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'rateAmount'->>'amount')::NUMERIC, 0),
+                         NULLIF((b.payload_resumo->'roomStay'->'rateAmount'->>'amount')::NUMERIC, 0)
+                     ) IS NOT NULL
+                    THEN COALESCE(
+                        NULLIF((COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'rateAmount'->>'amount')::NUMERIC, 0),
+                        NULLIF((b.payload_resumo->'roomStay'->'rateAmount'->>'amount')::NUMERIC, 0)
+                    ) * b.noites
+                    ELSE NULL
+                END
+            ),
+            2
+        ) AS novo_valor,
+        COALESCE(
+            (COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'guestCounts'->>'adults')::INTEGER,
+            (COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'adultCount')::INTEGER,
+            (b.payload_resumo->'roomStay'->>'adultCount')::INTEGER,
+            (COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'roomRates'->0->'guestCounts'->>'adults')::INTEGER
+        ) AS novos_adultos,
+        COALESCE(
+            (COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'guestCounts'->>'children')::INTEGER,
+            (COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->>'childCount')::INTEGER,
+            (b.payload_resumo->'roomStay'->>'childCount')::INTEGER,
+            (COALESCE(b.payload_detalhe, b.payload_resumo)->'roomStay'->'roomRates'->0->'guestCounts'->>'children')::INTEGER
+        ) AS novas_criancas
+    FROM base_json b
+)
+UPDATE crm_staging.stg_ohip_reservas r
+SET
+    canal_compra = CASE
+        WHEN UPPER(c.novo_canal) IN ('CHARME', 'CUMBUCO', 'MAGNA', 'TAIBA', 'ICARAIZI', UPPER(r.resort))
+            THEN 'Direto'
+        ELSE c.novo_canal
+    END,
+    valor_reserva = COALESCE(c.novo_valor, r.valor_reserva),
+    qtd_adultos   = COALESCE(c.novos_adultos, r.qtd_adultos),
+    qtd_criancas  = COALESCE(c.novas_criancas, r.qtd_criancas)
+FROM campos_corrigidos c
+WHERE r.resort = c.resort
+  AND r.resv_name_id = c.resv_name_id;
+
+-- ----------------------------------------------------------------------------
 -- PASSO 1: Classificar lançamentos de consumo por reserva usando cfg_mapeamento_consumo
 -- ----------------------------------------------------------------------------
 CREATE TEMP TABLE tmp_consumo_reserva ON COMMIT DROP AS

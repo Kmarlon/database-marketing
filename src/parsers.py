@@ -108,13 +108,25 @@ def _parse_decimal(val: Any) -> Optional[Decimal]:
     if val is None or val == "":
         return None
     if isinstance(val, dict):
-        val = val.get("amount")
+        for key in ("amount", "amountAfterTax", "amountBeforeTax"):
+            if val.get(key) not in (None, ""):
+                val = val[key]
+                break
+        else:
+            return None
     if val is None or val == "":
         return None
     try:
         return Decimal(str(val)).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         return None
+
+
+def _parse_positive_decimal(val: Any) -> Optional[Decimal]:
+    amt = _parse_decimal(val)
+    if amt is not None and amt > 0:
+        return amt
+    return None
 
 
 def _parse_int(val: Any) -> Optional[int]:
@@ -157,6 +169,207 @@ def is_pseudo_room(
         if any(str(c).strip().upper() in excluded for c in candidates if c):
             return True
     return False
+
+
+_CANAL_PROFILE_PRIORITY = ("TRAVELAGENT", "SOURCE", "COMPANY", "GROUP")
+_PROPERTY_CODES = {"CHARME", "CUMBUCO", "MAGNA", "TAIBA", "ICARAIZI"}
+
+
+def _extract_canal_compra(
+    resort: str,
+    summary_payload: dict[str, Any],
+    detail_payload: Optional[dict[str, Any]] = None,
+) -> str:
+    """
+    Extrai o canal comercial priorizando Travel Agent -> Source -> Company -> Group
+    em attachedProfiles / reservationProfiles, nunca gravando o código do hotel.
+    """
+    por_tipo: dict[str, str] = {}
+    for payload in (summary_payload, detail_payload):
+        if not isinstance(payload, dict):
+            continue
+        # 1) attachedProfiles (presente no resumo da listagem OHIP)
+        attached = payload.get("attachedProfiles") or []
+        if isinstance(attached, dict):
+            attached = attached.get("attachedProfile") or []
+        for prof in attached if isinstance(attached, list) else []:
+            if not isinstance(prof, dict):
+                continue
+            ptype = str(prof.get("reservationProfileType") or "").strip().upper()
+            pname = str(prof.get("name") or "").strip()
+            if ptype and pname and ptype not in por_tipo:
+                por_tipo[ptype] = pname
+
+        # 2) reservationProfiles (presente no detalhe GET /rsv/v1/.../reservations/{id})
+        resv_profs = payload.get("reservationProfiles") or {}
+        if isinstance(resv_profs, dict):
+            resv_profs = resv_profs.get("reservationProfile") or []
+        for prof in resv_profs if isinstance(resv_profs, list) else []:
+            if not isinstance(prof, dict):
+                continue
+            ptype = str(prof.get("reservationProfileType") or "").strip().upper()
+            p_inner = prof.get("profile") or {}
+            company_name = (
+                (p_inner.get("company") or {}).get("companyName")
+                if isinstance(p_inner, dict)
+                else None
+            )
+            pname = str(prof.get("name") or company_name or "").strip()
+            if ptype and pname and ptype not in por_tipo:
+                por_tipo[ptype] = pname
+
+    for pref in _CANAL_PROFILE_PRIORITY:
+        if pref in por_tipo:
+            return por_tipo[pref][:80]
+
+    blocked = _PROPERTY_CODES | {resort.strip().upper()}
+    for payload in (detail_payload, summary_payload):
+        if not isinstance(payload, dict):
+            continue
+        rs = payload.get("roomStay") or {}
+        if not isinstance(rs, dict):
+            continue
+        for cand in (
+            rs.get("sourceCodeDescription"),
+            rs.get("sourceCode"),
+            rs.get("bookingChannelCode"),
+            payload.get("bookingChannelCode"),
+            rs.get("marketDescription"),
+            rs.get("marketCode"),
+        ):
+            val = str(cand or "").strip()
+            if val and val.upper() not in blocked:
+                return val[:80]
+
+    return "Direto"
+
+
+def _extract_valor_reserva(
+    summary_payload: dict[str, Any],
+    detail_payload: Optional[dict[str, Any]],
+    room_nights: Optional[int],
+) -> Optional[Decimal]:
+    """Extrai o valor total positivo da reserva usando todos os blocos tarifários do OHIP."""
+    for payload in (detail_payload, summary_payload):
+        if not isinstance(payload, dict):
+            continue
+        rs = payload.get("roomStay") or {}
+        rev = payload.get("revenuesAndBalances") or {}
+        for cand in (
+            rs.get("totalAmount") if isinstance(rs, dict) else None,
+            rs.get("total") if isinstance(rs, dict) else None,
+            rev.get("totalRevenue") if isinstance(rev, dict) else None,
+        ):
+            amt = _parse_positive_decimal(cand)
+            if amt is not None:
+                return amt
+
+        # Soma roomRates[].total ou roomRates[].rates.rate[].base
+        room_rates = (rs.get("roomRates") or []) if isinstance(rs, dict) else []
+        if isinstance(room_rates, dict):
+            room_rates = room_rates.get("roomRate") or []
+        if isinstance(room_rates, list) and room_rates:
+            total_acc = Decimal("0.00")
+            for rr in room_rates:
+                if not isinstance(rr, dict):
+                    continue
+                rr_amt = _parse_positive_decimal(rr.get("total"))
+                if rr_amt is not None:
+                    total_acc += rr_amt
+                    continue
+                rates_block = rr.get("rates") or {}
+                rate_list = rates_block.get("rate") if isinstance(rates_block, dict) else rates_block
+                if isinstance(rate_list, list):
+                    for r_item in rate_list:
+                        if isinstance(r_item, dict):
+                            base_amt = _parse_positive_decimal(r_item.get("base"))
+                            if base_amt is not None:
+                                total_acc += base_amt
+            if total_acc > 0:
+                return total_acc.quantize(Decimal("0.01"))
+
+        # Fallback: diária (rateAmount) * room_nights
+        if isinstance(rs, dict) and room_nights and room_nights > 0:
+            diaria = _parse_positive_decimal(rs.get("rateAmount"))
+            if diaria is not None:
+                return (diaria * room_nights).quantize(Decimal("0.01"))
+
+    # Último recurso: aceita 0.00 se veio explicitamente preenchido
+    for payload in (detail_payload, summary_payload):
+        if not isinstance(payload, dict):
+            continue
+        rs = payload.get("roomStay") or {}
+        if isinstance(rs, dict):
+            amt = _parse_decimal(rs.get("totalAmount")) or _parse_decimal(rs.get("total"))
+            if amt is not None:
+                return amt
+    return None
+
+
+def _extract_guest_counts(
+    summary_payload: dict[str, Any],
+    detail_payload: Optional[dict[str, Any]],
+) -> tuple[Optional[int], Optional[int]]:
+    """Extrai (qtd_adultos, qtd_criancas) de roomStay.guestCounts, adultCount/childCount e roomRates."""
+    qtd_adultos: Optional[int] = None
+    qtd_criancas: Optional[int] = None
+
+    for payload in (detail_payload, summary_payload):
+        if not isinstance(payload, dict):
+            continue
+        rs = payload.get("roomStay") or {}
+        if not isinstance(rs, dict):
+            rs = {}
+
+        # 1) Campos planos adultCount / childCount (muito comuns no resumo OHIP)
+        if qtd_adultos is None:
+            qtd_adultos = _parse_int(rs.get("adultCount") if rs.get("adultCount") is not None else payload.get("adultCount"))
+        if qtd_criancas is None:
+            qtd_criancas = _parse_int(rs.get("childCount") if rs.get("childCount") is not None else payload.get("childCount"))
+
+        # 2) Objeto ou lista guestCounts no roomStay ou roomRates[0]
+        gc_candidates = [rs.get("guestCounts"), payload.get("guestCounts")]
+        room_rates = rs.get("roomRates") or []
+        if isinstance(room_rates, dict):
+            room_rates = room_rates.get("roomRate") or []
+        if isinstance(room_rates, list) and room_rates and isinstance(room_rates[0], dict):
+            gc_candidates.append(room_rates[0].get("guestCounts"))
+            if qtd_adultos is None:
+                qtd_adultos = _parse_int(room_rates[0].get("adultCount"))
+            if qtd_criancas is None:
+                qtd_criancas = _parse_int(room_rates[0].get("childCount"))
+
+        for gc in gc_candidates:
+            if isinstance(gc, dict):
+                if qtd_adultos is None:
+                    qtd_adultos = _parse_int(gc.get("adults"))
+                if qtd_criancas is None:
+                    qtd_criancas = _parse_int(gc.get("children"))
+            elif isinstance(gc, list) and (qtd_adultos is None or qtd_criancas is None):
+                a_sum = 0
+                c_sum = 0
+                found_any = False
+                for item in gc:
+                    if not isinstance(item, dict):
+                        continue
+                    qual = str(item.get("ageQualifyingCode", "")).upper()
+                    cnt = _parse_int(item.get("count")) or 0
+                    if qual in ("ADULT", "10"):
+                        a_sum += cnt
+                        found_any = True
+                    elif qual in ("CHILD", "8", "INFANT"):
+                        c_sum += cnt
+                        found_any = True
+                if found_any:
+                    if qtd_adultos is None:
+                        qtd_adultos = a_sum
+                    if qtd_criancas is None:
+                        qtd_criancas = c_sum
+
+        if qtd_adultos is not None and qtd_criancas is not None:
+            break
+
+    return qtd_adultos, qtd_criancas
 
 
 # -----------------------------------------------------------------------------
@@ -270,29 +483,8 @@ def parse_reservation(
     if room_nights is None and data_checkin and data_checkout:
         room_nights = max(0, (data_checkout - data_checkin).days)
 
-    # Valor total da reserva (OPERA OHIP retorna em totalAmount, total ou revenuesAndBalances.totalRevenue)
-    revenues = src.get("revenuesAndBalances") or summary_payload.get("revenuesAndBalances") or {}
-    valor_reserva = (
-        _parse_decimal(room_stay.get("totalAmount"))
-        or _parse_decimal(room_stay.get("total"))
-        or _parse_decimal(revenues.get("totalRevenue"))
-        or _parse_decimal(room_stay.get("balance"))
-        or _parse_decimal(summary_payload.get("roomStay", {}).get("totalAmount"))
-        or _parse_decimal(summary_payload.get("roomStay", {}).get("total"))
-    )
-    if valor_reserva is None:
-        # Soma roomRates caso total não venha preenchido no bloco raiz
-        room_rates = room_stay.get("roomRates") or []
-        if isinstance(room_rates, list) and room_rates:
-            total_acc = Decimal("0.00")
-            found_rate = False
-            for rr in room_rates:
-                amt = _parse_decimal(rr.get("total"))
-                if amt is not None:
-                    total_acc += amt
-                    found_rate = True
-            if found_rate:
-                valor_reserva = total_acc
+    # Valor total da reserva (totalAmount, total, totalRevenue, roomRates ou diária * noites)
+    valor_reserva = _extract_valor_reserva(summary_payload, detail_payload, room_nights)
 
     # Tarifa utilizada (Rate Plan Code)
     tarifa_utilizada: Optional[str] = room_stay.get("ratePlanCode") or summary_payload.get("ratePlanCode")
@@ -301,32 +493,11 @@ def parse_reservation(
         if isinstance(room_rates, list) and room_rates:
             tarifa_utilizada = room_rates[0].get("ratePlanCode")
 
-    # Canal de compra (Source of Sale / Origin / Booking Channel / Market)
-    source_of_sale = src.get("sourceOfSale") or room_stay.get("sourceOfSale") or {}
-    canal_compra = (
-        src.get("bookingChannelCode")
-        or source_of_sale.get("sourceCode")
-        or room_stay.get("sourceCode")
-        or summary_payload.get("sourceCode")
-        or room_stay.get("guarantee", {}).get("guaranteeCode")
-        or room_stay.get("marketCode")
-    )
+    # Canal de compra (prioriza TravelAgent -> Source -> Company -> Group; nunca grava código do hotel)
+    canal_compra = _extract_canal_compra(resort, summary_payload, detail_payload)
 
     # Contagem de hóspedes (Adultos / Crianças)
-    guest_counts = room_stay.get("guestCounts") or summary_payload.get("guestCounts") or {}
-    qtd_adultos = _parse_int(guest_counts.get("adults"))
-    qtd_criancas = _parse_int(guest_counts.get("children"))
-
-    if qtd_adultos is None and isinstance(guest_counts, list):
-        qtd_adultos = 0
-        qtd_criancas = 0
-        for gc in guest_counts:
-            qual = str(gc.get("ageQualifyingCode", "")).upper()
-            cnt = _parse_int(gc.get("count")) or 0
-            if qual in ("ADULT", "10"):
-                qtd_adultos += cnt
-            elif qual in ("CHILD", "8", "INFANT"):
-                qtd_criancas += cnt
+    qtd_adultos, qtd_criancas = _extract_guest_counts(summary_payload, detail_payload)
 
     # 4. Pacotes contratados na própria reserva (Add-ons / Experiências)
     packages_raw = (
